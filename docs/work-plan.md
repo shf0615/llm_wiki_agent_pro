@@ -442,38 +442,38 @@ graph TD
 
 | 任务编号 | 状态 | 完成时间 | 产出文件 | 阻塞问题 |
 |----------|------|----------|----------|----------|
-| PROJ-001 | ⏳ 待启动 | - | - | - |
-| A1-001 | ⏳ 待启动 | - | - | 等待 PROJ-001 |
-| A1-002 | ⏳ 待启动 | - | - | 等待 PROJ-001 |
-| A1-003 | ⏳ 待启动 | - | - | 等待 A1-001 |
-| A2-001 | ⏳ 待启动 | - | - | 等待 PROJ-001 |
-| A2-002 | ⏳ 待启动 | - | - | 等待 PROJ-001 |
-| A2-003 | ⏳ 待启动 | - | - | 等待 A2-001, A2-002 |
-| A3-001 | ⏳ 待启动 | - | - | 等待 PROJ-001 |
-| A3-002 | ⏳ 待启动 | - | - | 等待 PROJ-001 |
-| IDX-001 | ⏳ 待启动 | - | - | 等待并行组A汇合 |
-| FIX-001 | ⏳ 待启动 | - | - | 等待并行组A汇合 |
-| B1-001 | ⏳ 待启动 | - | - | 等待 IDX-001 |
-| B1-002 | ⏳ 待启动 | - | - | 等待 B1-001 |
-| B2-001 | ⏳ 待启动 | - | - | 等待 IDX-001 |
-| B2-002 | ⏳ 待启动 | - | - | 等待 B2-001 |
-| C1-001 | ⏳ 待启动 | - | - | 等待并行组B汇合 |
-| C1-002 | ⏳ 待启动 | - | - | 等待 C1-001 |
-| C1-003 | ⏳ 待启动 | - | - | 等待并行组B汇合 |
-| C2-001 | ⏳ 待启动 | - | - | 等待并行组B汇合 |
-| C3-001 | ⏳ 待启动 | - | - | 等待并行组B汇合 |
-| C4-001 | ⏳ 待启动 | - | - | 等待并行组B汇合 |
-| D1-001 | ⏳ 待启动 | - | - | 等待并行组C汇合 |
-| D2-001 | ⏳ 待启动 | - | - | 等待并行组C汇合 |
-| D3-001 | ⏳ 待启动 | - | - | 等待并行组C汇合 |
-| E1-001 | ⏳ 待启动 | - | - | 等待并行组D汇合 |
-| E2-001 | ⏳ 待启动 | - | - | 等待并行组D汇合 |
-| E2-002 | ⏳ 待启动 | - | - | 等待并行组D汇合 |
-| E2-003 | ⏳ 待启动 | - | - | 等待并行组D汇合 |
-| FE-001 | ⏳ 待启动 | - | - | 等待并行组E汇合 |
-| TEST-001 | ⏳ 待启动 | - | - | 等待 FE-001 |
-| TEST-002 | ⏳ 待启动 | - | - | 等待 FE-001 |
-| TEST-003 | ⏳ 待启动 | - | - | 等待 FE-001 |
+| PROJ-001 | ✅ 已完成 | 2026-04-30 | `backend/pyproject.toml`, `backend/llm_wiki/__init__.py`, `backend/llm_wiki/api/__init__.py`, `backend/llm_wiki/workflow/__init__.py`, `backend/tests/__init__.py`, `frontend/package.json`, `frontend/vite.config.ts`, `frontend/tsconfig.json`, `frontend/tsconfig.app.json`, `frontend/tsconfig.node.json`, `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/App.tsx`, `frontend/src/App.css`, `frontend/src/index.css`, `frontend/src/api/client.ts`, `.gitignore` | - |
+| A1-001 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/llm_gateway.py`, `backend/tests/test_llm_gateway.py` | - |
+| A1-002 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/text_extractor.py`, `backend/tests/test_text_extractor.py` | - |
+| A1-003 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/cost_service.py`, `backend/llm_wiki/api/cost.py`, `backend/tests/test_cost_service.py`, `backend/tests/test_api_cost.py` | - |
+| A2-001 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/fs.py`, `backend/tests/test_fs.py` | - |
+| A2-002 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/config.py`, `backend/tests/test_config.py` | - |
+| A2-003 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/schema_loader.py`, `backend/llm_wiki/models.py`, `backend/tests/test_schema_loader.py`, `backend/tests/test_models.py`, `backend/tests/fixtures/schemas/` | - |
+| A3-001 | ✅ 已完成 | 2026-04-30 | `frontend/src/router.tsx`, `frontend/src/App.tsx`, `frontend/src/App.css`, `frontend/src/stores/wikiStore.ts`, `frontend/src/stores/chatStore.ts`, `frontend/src/stores/pendingStore.ts`, `frontend/src/stores/costStore.ts`, `frontend/src/api/client.ts`, `frontend/src/api/websocket.ts`, `frontend/src/components/Button.tsx`, `frontend/src/components/Modal.tsx`, `frontend/src/components/Toast.tsx`, `frontend/src/components/Spinner.tsx`, `frontend/src/components/ErrorBoundary.tsx`, `frontend/src/pages/WikiListPage.tsx`, `frontend/src/pages/WikiBrowserPage.tsx`, `frontend/src/pages/PageDetailPage.tsx`, `frontend/src/pages/PendingReviewPage.tsx`, `frontend/src/pages/CostDashboardPage.tsx`, `frontend/src/pages/ChatPanelPage.tsx` | - |
+| A3-002 | ✅ 已完成 | 2026-04-30 | `frontend/src/types/wiki.ts`, `frontend/src/types/page.ts`, `frontend/src/types/source.ts`, `frontend/src/types/pending.ts`, `frontend/src/types/chat.ts`, `frontend/src/types/cost.ts`, `frontend/src/types/job.ts`, `frontend/src/types/index.ts` | - |
+| IDX-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/memory_index.py`, `backend/tests/test_memory_index.py` | - |
+| FIX-001 | ✅ 已完成 | 2026-05-01 | `tests/fixtures/wikis/small-wiki/` (10 pages), `tests/fixtures/wikis/medium-wiki/` (100 pages + `generate_medium_wiki.py`), `tests/fixtures/wikis/large-wiki/generate_large_wiki.py`, `tests/fixtures/sources/` (5 boundary files), `tests/fixtures/schemas/` (3 bad schemas), `tests/fixtures/llm-responses/` (4 mock responses), `tests/fixtures/pending/` (3 YAML files), `tests/fixtures/cost-logs/sample-cost-log.jsonl` | - |
+| B1-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/wiki_service.py`, `backend/llm_wiki/api/wiki.py`, `backend/tests/test_wiki_service.py`, `backend/tests/test_api_wiki.py` | - |
+| B1-002 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/source_service.py`, `backend/llm_wiki/api/source.py`, `backend/tests/test_source_service.py`, `backend/tests/test_api_source.py` | - |
+| B2-001 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/page_service.py`, `backend/llm_wiki/api/page.py`, `backend/tests/test_page_service.py` | - |
+| B2-002 | ✅ 已完成 | 2026-04-30 | `backend/llm_wiki/pending_service.py`, `backend/llm_wiki/api/pending.py`, `backend/tests/test_pending_service.py` | - |
+| C1-001 | ✅ 已完成 | 2026-04-30 | `frontend/src/pages/WikiBrowser/WikiBrowserPage.tsx`, `frontend/src/pages/WikiBrowser/PageDetailPage.tsx`, `frontend/src/pages/WikiBrowser/PageTree.tsx`, `frontend/src/pages/WikiBrowser/PageListView.tsx`, `frontend/src/pages/WikiBrowser/Breadcrumb.tsx`, `frontend/src/pages/WikiBrowser/WikiBrowser.css` | - |
+| C1-002 | ✅ 已完成 | 2026-04-30 | `frontend/src/pages/WikiBrowser/PageEditor.tsx`, `frontend/src/pages/WikiBrowser/PageEditor.css` | - |
+| C1-003 | ✅ 已完成 | 2026-04-30 | `frontend/src/components/SearchBox/SearchBox.tsx`, `frontend/src/components/SearchBox/SearchBox.css`, `frontend/src/pages/SearchResults/SearchResultsPage.tsx`, `frontend/src/pages/SearchResults/SearchResults.css`, `frontend/src/api/page.ts`, `frontend/src/router.tsx`, `frontend/src/App.tsx` | - |
+| C2-001 | ✅ 已完成 | 2026-04-30 | `frontend/src/pages/PendingReview/PendingReviewPage.tsx`, `frontend/src/pages/PendingReview/DiffViewer.tsx`, `frontend/src/pages/PendingReview/EditModal.tsx`, `frontend/src/pages/PendingReview/BatchProgress.tsx`, `frontend/src/pages/PendingReview/index.ts` | - |
+| C3-001 | ✅ 已完成 | 2026-04-30 | `frontend/src/pages/CostDashboard/CostDashboardPage.tsx`, `frontend/src/pages/CostDashboard/index.ts`, `frontend/src/pages/CostDashboard/api.ts`, `frontend/src/pages/CostDashboard/MonthlyOverviewCard.tsx`, `frontend/src/pages/CostDashboard/BudgetForm.tsx`, `frontend/src/pages/CostDashboard/CostTrends.tsx`, `frontend/src/pages/CostDashboard/AlertStatus.tsx`, `frontend/src/router.tsx` | - |
+| C4-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/workflow/engine.py`, `backend/llm_wiki/workflow/hooks.py`, `backend/llm_wiki/workflow/__init__.py`, `backend/tests/test_workflow_engine.py` | - |
+| D1-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/workflow/ingest.py`, `backend/llm_wiki/api/ingest.py`, `backend/tests/test_ingest_workflow.py` | - |
+| D2-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/workflow/query.py`, `backend/tests/test_query_workflow.py` | - |
+| D3-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/workflow/lint.py`, `backend/llm_wiki/api/lint.py`, `backend/tests/test_lint_workflow.py` | - |
+| E1-001 | ✅ 已完成 | 2026-05-01 | `backend/llm_wiki/chat_service.py`, `backend/llm_wiki/intent_router.py`, `backend/llm_wiki/api/chat.py`, `backend/tests/test_chat_service.py`, `backend/tests/test_intent_router.py` | - |
+| E2-001 | ✅ 已完成 | 2026-05-01 | `frontend/src/pages/GraphView/GraphViewPage.tsx`, `frontend/src/pages/GraphView/GraphView.css` | - |
+| E2-002 | ✅ 已完成 | 2026-05-01 | `frontend/src/pages/Onboarding/OnboardingPage.tsx`, `frontend/src/pages/Onboarding/Onboarding.css`, `frontend/src/components/ImportExport/ImportExport.tsx`, `frontend/src/components/ImportExport/ImportExport.css`, `frontend/src/api/wiki.ts`, `frontend/src/api/source.ts` | - |
+| E2-003 | ✅ 已完成 | 2026-05-01 | `frontend/src/pages/SchemaEditor/SchemaEditorPage.tsx`, `frontend/src/pages/SchemaEditor/SchemaEditor.css`, `frontend/src/pages/SourceManager/SourceManagerPage.tsx`, `frontend/src/pages/SourceManager/SourceManager.css`, `frontend/src/pages/WikiBrowser/PageDetailPage.tsx`, `frontend/src/pages/WikiBrowser/PageEditor.tsx`, `frontend/src/pages/WikiBrowser/WikiBrowser.css`, `frontend/src/router.tsx` | - |
+| FE-001 | ✅ 已完成 | 2026-04-30 | `frontend/src/pages/ChatPanel/ChatPanelPage.tsx`, `frontend/src/pages/ChatPanel/ChatMessageItem.tsx`, `frontend/src/pages/ChatPanel/ChatInput.tsx`, `frontend/src/pages/ChatPanel/IntentButtonBar.tsx`, `frontend/src/pages/ChatPanel/ArchiveModal.tsx`, `frontend/src/pages/ChatPanel/WikiSelector.tsx`, `frontend/src/pages/ChatPanel/index.ts`, `frontend/src/App.tsx`, `frontend/src/App.css`, `frontend/src/router.tsx` | - |
+| TEST-001 | ✅ 已完成 | 2026-05-01 | `backend/tests/integration/conftest.py`, `backend/tests/integration/test_wiki_lifecycle.py`, `backend/tests/integration/test_ingest_flow.py`, `backend/tests/integration/test_query_search.py`, `backend/tests/integration/test_chat_flow.py`, `backend/tests/integration/test_lint_flow.py`, `backend/tests/integration/test_cost_tracking.py` | - |
+| TEST-002 | ✅ 已完成 | 2026-05-01 | `backend/tests/perf/__init__.py`, `backend/tests/perf/conftest.py`, `backend/tests/perf/test_perf_index.py`, `backend/tests/perf/test_perf_api.py`, `backend/tests/perf/test_perf_source.py`, `backend/tests/perf/report.md` | - |
+| TEST-003 | ✅ 已完成 | 2026-05-01 | `backend/tests/e2e/conftest.py`, `backend/tests/e2e/test_tc01_wiki_lifecycle.py`, `backend/tests/e2e/test_tc02_ingest_flow.py`, `backend/tests/e2e/test_tc03_chat_session.py`, `backend/tests/e2e/test_tc04_page_edit.py`, `backend/tests/e2e/test_tc05_search.py`, `backend/tests/e2e/test_tc06_lint_flow.py`, `backend/tests/e2e/test_tc07_source_management.py`, `backend/tests/e2e/README.md` | 37 tests全部通过收集；Chromium环境缺失时自动skip；动态端口避免8000冲突 |
 
 ---
 

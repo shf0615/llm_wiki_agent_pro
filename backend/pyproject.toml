@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "llm-wiki"
+version = "0.1.0"
+description = "A knowledge compiler powered by LLM and human curation"
+readme = "../README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+authors = [
+    {name = "LLM Wiki Contributors"},
+]
+keywords = ["wiki", "llm", "knowledge-base", "anthropic", "markdown"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "anthropic>=0.30",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "apscheduler>=3.10",
+    "python-multipart>=0.0.9",
+    "pdfplumber>=0.10",
+    "PyMuPDF>=1.23",
+    "pytesseract>=0.3.10",
+    "Pillow>=10.0",
+    "gitpython>=3.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
+    "pytest-httpx>=0.30",
+]
+
+[project.scripts]
+llm-wiki = "llm_wiki.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/llm-wiki/llm-wiki"
+Repository = "https://github.com/llm-wiki/llm-wiki"
+
+[tool.hatch.build.targets.wheel]
+packages = ["llm_wiki"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["."]

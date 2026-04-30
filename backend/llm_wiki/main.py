@@ -1,0 +1,152 @@
+"""LLM Wiki FastAPI 应用入口.
+
+组装所有 API router、注入 ChatService、挂载前端静态文件.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from llm_wiki.api.chat import router as chat_router, set_chat_service
+from llm_wiki.api.cost import router as cost_router
+from llm_wiki.api.ingest import router as ingest_router
+from llm_wiki.api.lint import router as lint_router
+from llm_wiki.api.page import router as page_router
+from llm_wiki.api.pending import router as pending_router
+from llm_wiki.api.source import router as source_router
+from llm_wiki.api.wiki import router as wiki_router
+from llm_wiki.chat_service import ChatService
+from llm_wiki.config import ConfigManager
+from llm_wiki.fs import WikiFS
+from llm_wiki.intent_router import IntentRouter
+from llm_wiki.llm_gateway import LLMGateway
+from llm_wiki.memory_index import IndexService
+from llm_wiki.page_service import PageService
+from llm_wiki.pending_service import PendingService
+from llm_wiki.schema_loader import SchemaLoader
+from llm_wiki.text_extractor import TextExtractor
+from llm_wiki.workflow.engine import WorkflowEngine
+from llm_wiki.workflow.ingest import IngestWorkflow
+from llm_wiki.workflow.lint import LintWorkflow
+from llm_wiki.workflow.query import QueryWorkflow
+
+
+def _get_data_dir() -> Path:
+    raw = os.environ.get("LLM_WIKI_DATA_DIR", "~/.llm-wiki/data")
+    path = Path(raw).expanduser()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _ensure_config(data_dir: Path) -> None:
+    """确保 config.yaml 存在（不存在则创建默认配置）."""
+    ConfigManager(data_dir).ensure_default()
+
+
+def _build_app() -> FastAPI:
+    data_dir = _get_data_dir()
+    _ensure_config(data_dir)
+
+    # 配置与 LLM Gateway
+    config = ConfigManager(data_dir).load()
+    llm_gateway = LLMGateway(
+        api_key=config.anthropic_api_key or "",
+        default_model=config.anthropic_default_model,
+        base_url=config.anthropic_base_url,
+    )
+
+    # 核心服务
+    wiki_fs = WikiFS(data_dir)
+    index_service = IndexService()
+    page_service = PageService(wiki_fs, index_service)
+    pending_service = PendingService(wiki_fs, index_service)
+    intent_router = IntentRouter(llm_gateway)
+    workflow_engine = WorkflowEngine(str(data_dir))
+    schema_loader = SchemaLoader()
+    text_extractor = TextExtractor()
+
+    # 工作流
+    ingest_workflow = IngestWorkflow(
+        llm_gateway=llm_gateway,
+        text_extractor=text_extractor,
+        schema_loader=schema_loader,
+        page_service=page_service,
+        pending_service=pending_service,
+        wiki_fs=wiki_fs,
+    )
+    query_workflow = QueryWorkflow(
+        llm_gateway=llm_gateway,
+        memory_index=index_service,
+        schema_loader=schema_loader,
+        wiki_fs=wiki_fs,
+    )
+    lint_workflow = LintWorkflow(
+        llm_gateway=llm_gateway,
+        memory_index=index_service,
+        schema_loader=schema_loader,
+        pending_service=pending_service,
+        wiki_fs=wiki_fs,
+        batch_size=50,
+    )
+
+    # ChatService 注入
+    chat_service = ChatService(
+        wiki_fs=wiki_fs,
+        intent_router=intent_router,
+        llm_gateway=llm_gateway,
+        workflow_engine=workflow_engine,
+        ingest_workflow=ingest_workflow,
+        query_workflow=query_workflow,
+        lint_workflow=lint_workflow,
+    )
+    set_chat_service(chat_service)
+
+    # FastAPI App
+    app = FastAPI(
+        title="LLM Wiki",
+        description="A knowledge compiler powered by LLM and human curation",
+        version="0.1.0",
+    )
+
+    # CORS
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Routers
+    app.include_router(wiki_router)
+    app.include_router(source_router)
+    app.include_router(page_router)
+    app.include_router(pending_router)
+    app.include_router(ingest_router)
+    app.include_router(lint_router)
+    app.include_router(cost_router)
+    app.include_router(chat_router)
+
+    # 前端静态文件（SPA fallback）
+    # 支持多种目录结构：开发环境、Docker、自定义路径
+    frontend_candidates = [
+        Path(os.environ.get("LLM_WIKI_FRONTEND_DIST", "")).expanduser(),
+        Path(__file__).resolve().parents[2] / "frontend" / "dist",
+        Path(__file__).resolve().parents[3] / "frontend" / "dist",
+    ]
+    frontend_dist = next(
+        (p for p in frontend_candidates if p and str(p) != "." and p.exists()),
+        None,
+    )
+    if frontend_dist:
+        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="static")
+
+    return app
+
+
+app: FastAPI = _build_app()
