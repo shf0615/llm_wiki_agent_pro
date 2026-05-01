@@ -31,12 +31,13 @@ from llm_wiki.schema_loader import SchemaLoader
 class LintIssue:
     """Lint 发现的问题."""
 
-    type: str  # contradiction | outdated | orphaned | missing_ref | schema_drift
+    type: str  # contradiction | outdated | orphaned | missing_ref | schema_drift | missing_concept_page | data_gap
     severity: str  # high | medium | low
     pages: list[str]
     description: str
     evidence: str  # 引用具体原文
     suggested_fix: str
+    suggested_research: str = ""  # data_gap 专用：建议搜索关键词或补充方向
 
 
 @dataclass
@@ -58,7 +59,9 @@ class LintReport:
     pending_count: int
     issues: list[dict]
     pending_ids: list[str]
-    created_at: str
+    data_gaps: list[dict] = field(default_factory=list)
+    missing_concepts: list[dict] = field(default_factory=list)
+    created_at: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -80,22 +83,27 @@ Schema:
 3. 孤立：是否有页面没有任何链接关联
 4. 缺失引用：关键声明是否缺少 source_refs
 5. Schema 漂移：页面结构是否符合 Schema.md
+6. 重要概念缺页面：是否有重要概念在多处被提及但没有独立页面（如多个页面提到"需求工程师"但无 entities/需求工程师.md）
+7. 数据缺口：页面是否缺少关键信息（如概念未定义、数据无来源、流程缺步骤），给出建议的搜索关键词或补充方向
 
 要求：
 - 每项发现必须引用具体原文
 - 给出修复建议
+- data_gap 类型必须提供 suggested_research（建议搜索关键词或补充方向）
+- missing_concept_page 类型的 suggested_fix 应为建议创建的页面路径
 - 如无问题，返回空列表
 
 请以 JSON 格式返回，结构如下：
 {{
   "issues": [
     {{
-      "type": "contradiction|outdated|orphaned|missing_ref|schema_drift",
+      "type": "contradiction|outdated|orphaned|missing_ref|schema_drift|missing_concept_page|data_gap",
       "severity": "high|medium|low",
       "pages": ["page1.md", "page2.md"],
       "description": "问题描述",
       "evidence": "具体原文引用",
-      "suggested_fix": "修复建议"
+      "suggested_fix": "修复建议",
+      "suggested_research": "建议搜索关键词或补充方向（data_gap 必填）"
     }}
   ]
 }}
@@ -155,7 +163,7 @@ def _parse_llm_issues(raw: str) -> list[LintIssue]:
         if not isinstance(item, dict):
             continue
         issue_type = item.get("type", "")
-        if issue_type not in {"contradiction", "outdated", "orphaned", "missing_ref", "schema_drift"}:
+        if issue_type not in {"contradiction", "outdated", "orphaned", "missing_ref", "schema_drift", "missing_concept_page", "data_gap"}:
             issue_type = "missing_ref"
         severity = item.get("severity", "medium")
         if severity not in {"high", "medium", "low"}:
@@ -171,6 +179,7 @@ def _parse_llm_issues(raw: str) -> list[LintIssue]:
                 description=item.get("description", ""),
                 evidence=item.get("evidence", ""),
                 suggested_fix=item.get("suggested_fix", ""),
+                suggested_research=item.get("suggested_research", ""),
             )
         )
     return issues
@@ -235,6 +244,7 @@ def _issue_to_dict(issue: LintIssue) -> dict:
         "description": issue.description,
         "evidence": issue.evidence,
         "suggested_fix": issue.suggested_fix,
+        "suggested_research": issue.suggested_research,
     }
 
 
@@ -405,10 +415,16 @@ class ProposeFixStep(WorkflowStep):
         proposed_count = 0
 
         for issue in all_issues:
-            # 跳过不可自动修复的问题（如孤立页面、schema_drift 可能需人工判断）
+            # 跳过不可自动修复的问题
             issue_type = issue.get("type", "")
             if issue_type == "orphaned":
                 # 孤立页面：建议删除或补充链接，但不自动生成 diff
+                continue
+            if issue_type == "missing_concept_page":
+                # 重要概念缺页面：需要创建新页面，不通过 diff 修复
+                continue
+            if issue_type == "data_gap":
+                # 数据缺口：需要人工研究补充，不自动生成 diff
                 continue
 
             # 构建页面内容上下文
@@ -500,6 +516,19 @@ class ReportStep(WorkflowStep):
         all_issues: list[dict] = context.data.get("all_issues", [])
         pending_ids: list[str] = context.data.get("pending_ids", [])
 
+        # 分区：可修复问题 vs 数据缺口 vs 缺页面概念
+        issues: list[dict] = []
+        data_gaps: list[dict] = []
+        missing_concepts: list[dict] = []
+        for issue in all_issues:
+            itype = issue.get("type", "")
+            if itype == "data_gap":
+                data_gaps.append(issue)
+            elif itype == "missing_concept_page":
+                missing_concepts.append(issue)
+            else:
+                issues.append(issue)
+
         report_id = f"lint-{context.job_id}"
         now = datetime.now(timezone.utc)
 
@@ -507,10 +536,12 @@ class ReportStep(WorkflowStep):
             report_id=report_id,
             wiki_id=wiki_id,
             status="completed",
-            issue_count=len(all_issues),
+            issue_count=len(issues),
             pending_count=len(pending_ids),
-            issues=all_issues,
+            issues=issues,
             pending_ids=pending_ids,
+            data_gaps=data_gaps,
+            missing_concepts=missing_concepts,
             created_at=now.isoformat(),
         )
 
@@ -524,6 +555,8 @@ class ReportStep(WorkflowStep):
             "pending_count": report.pending_count,
             "issues": report.issues,
             "pending_ids": report.pending_ids,
+            "data_gaps": report.data_gaps,
+            "missing_concepts": report.missing_concepts,
             "created_at": report.created_at,
         }
         self.wiki_fs.safe_write(report_path, yaml.safe_dump(report_data, allow_unicode=True, sort_keys=False))

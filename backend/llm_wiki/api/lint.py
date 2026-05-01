@@ -76,6 +76,8 @@ class LintReportResponse(BaseModel):
     pending_count: int = Field(..., description="生成修复建议数")
     issues: list[dict] = Field(default_factory=list, description="问题列表")
     pending_ids: list[str] = Field(default_factory=list, description="待确认修复 ID 列表")
+    data_gaps: list[dict] = Field(default_factory=list, description="数据缺口建议列表")
+    missing_concepts: list[dict] = Field(default_factory=list, description="重要概念缺页面列表")
     created_at: Optional[str] = Field(None, description="报告创建时间")
 
 
@@ -280,5 +282,7 @@ async def get_lint_report(wiki_id: str) -> LintReportResponse:
         pending_count=data.get("pending_count", 0),
         issues=data.get("issues", []),
         pending_ids=data.get("pending_ids", []),
+        data_gaps=data.get("data_gaps", []),
+        missing_concepts=data.get("missing_concepts", []),
         created_at=data.get("created_at"),
     )
