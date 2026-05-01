@@ -22,10 +22,11 @@ from llm_wiki.api.source import router as source_router
 from llm_wiki.api.wiki import router as wiki_router
 from llm_wiki.chat_service import ChatService
 from llm_wiki.config import ConfigManager
-from llm_wiki.cost_service import CostRecord, CostService
+from llm_wiki.cost_service import CostService
 from llm_wiki.fs import WikiFS
 from llm_wiki.intent_router import IntentRouter
-from llm_wiki.llm_gateway import LLMGateway
+from llm_wiki.llm import LLMGateway
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.memory_index import IndexService
 from llm_wiki.page_service import PageService
 from llm_wiki.pending_service import PendingService
@@ -38,7 +39,10 @@ from llm_wiki.workflow.query import QueryWorkflow
 
 
 def _get_data_dir() -> Path:
-    raw = os.environ.get("LLM_WIKI_DATA_DIR", "~/.llm-wiki/data")
+    # 默认使用项目根目录下的 data/，支持环境变量覆盖
+    project_root = Path(__file__).resolve().parents[2]
+    default_data_dir = str(project_root / "data")
+    raw = os.environ.get("LLM_WIKI_DATA_DIR", default_data_dir)
     path = Path(raw).expanduser()
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -57,14 +61,15 @@ def _build_app() -> FastAPI:
     config = ConfigManager(data_dir).load()
     cost_service = CostService(data_dir)
 
-    async def _cost_callback(record: CostRecord) -> None:
-        await cost_service.record_cost(record)
-
-    llm_gateway = LLMGateway(
+    gateway = LLMGateway(
         api_key=config.anthropic_api_key or "",
         default_model=config.anthropic_default_model,
         base_url=config.anthropic_base_url,
-        cost_callback=_cost_callback,
+    )
+    llm_client = LLMClient(
+        gateway=gateway,
+        cost_service=cost_service,
+        budget_model=config.llm.budget_model,
     )
 
     # 核心服务
@@ -75,14 +80,14 @@ def _build_app() -> FastAPI:
         index_service.build_from_wiki(wiki.base_path, wiki.slug)
     page_service = PageService(wiki_fs, index_service)
     pending_service = PendingService(wiki_fs, index_service)
-    intent_router = IntentRouter(llm_gateway)
+    intent_router = IntentRouter(llm_client)
     workflow_engine = WorkflowEngine(str(data_dir))
     schema_loader = SchemaLoader()
     text_extractor = TextExtractor()
 
     # 工作流
     ingest_workflow = IngestWorkflow(
-        llm_gateway=llm_gateway,
+        llm_client=llm_client,
         text_extractor=text_extractor,
         schema_loader=schema_loader,
         page_service=page_service,
@@ -90,13 +95,13 @@ def _build_app() -> FastAPI:
         wiki_fs=wiki_fs,
     )
     query_workflow = QueryWorkflow(
-        llm_gateway=llm_gateway,
+        llm_client=llm_client,
         memory_index=index_service,
         schema_loader=schema_loader,
         wiki_fs=wiki_fs,
     )
     lint_workflow = LintWorkflow(
-        llm_gateway=llm_gateway,
+        llm_client=llm_client,
         memory_index=index_service,
         schema_loader=schema_loader,
         pending_service=pending_service,
@@ -108,7 +113,7 @@ def _build_app() -> FastAPI:
     chat_service = ChatService(
         wiki_fs=wiki_fs,
         intent_router=intent_router,
-        llm_gateway=llm_gateway,
+        llm_client=llm_client,
         workflow_engine=workflow_engine,
         ingest_workflow=ingest_workflow,
         query_workflow=query_workflow,

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { wsClient } from '@/api/websocket';
 import { useChatStore } from '@/stores/chatStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { apiClient } from '@/api/client';
+import { sourceApi } from '@/api/source';
 import { toast } from '@/components/Toast';
 import { Spinner } from '@/components/Spinner';
 import type { ChatMessage } from '@/types';
@@ -47,7 +47,6 @@ interface WSJobStartedMessage {
 }
 
 export default function ChatPanelPage() {
-  const navigate = useNavigate();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -352,17 +351,24 @@ export default function ChatPanelPage() {
 
   // Handle file drop for ingest
   const handleFileDrop = useCallback(
-    (files: FileList) => {
+    async (files: FileList) => {
       if (!currentWikiId) {
         toast.warning('Please select a wiki first');
         return;
       }
-      if (files.length > 0) {
-        toast.info(`Uploading ${files.length} file(s)...`);
-        navigate(`/wikis/${currentWikiId}/sources`);
+      if (files.length === 0) return;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        try {
+          const res = await sourceApi.uploadSource(currentWikiId, file);
+          toast.success(`Uploaded "${res.filename}"`);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : `Failed to upload "${file.name}"`);
+        }
       }
     },
-    [currentWikiId, navigate]
+    [currentWikiId]
   );
 
   // Handle intent button clicks

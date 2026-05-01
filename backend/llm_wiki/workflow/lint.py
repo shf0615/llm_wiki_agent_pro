@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 
 from llm_wiki.fs import WikiFS
-from llm_wiki.llm_gateway import LLMGateway
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.memory_index import IndexService
 from llm_wiki.pending_service import PendingService
 from llm_wiki.workflow.engine import JobResult, StepResult, WorkflowContext, WorkflowEngine, WorkflowStep
@@ -287,11 +287,11 @@ class AnalyzeStep(WorkflowStep):
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         schema_loader: SchemaLoader,
         wiki_fs: WikiFS,
     ) -> None:
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.schema_loader = schema_loader
         self.wiki_fs = wiki_fs
 
@@ -327,7 +327,7 @@ class AnalyzeStep(WorkflowStep):
             )
 
             try:
-                response = await self.llm_gateway.generate(
+                response = await self.llm_client.generate(
                     messages=[{"role": "user", "content": "请分析以上页面并返回 JSON 格式的问题列表。"}],
                     system=system_prompt,
                     temperature=0.1,
@@ -362,11 +362,11 @@ class ProposeFixStep(WorkflowStep):
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         pending_service: PendingService,
         wiki_fs: WikiFS,
     ) -> None:
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.pending_service = pending_service
         self.wiki_fs = wiki_fs
 
@@ -433,7 +433,7 @@ class ProposeFixStep(WorkflowStep):
             )
 
             try:
-                response = await self.llm_gateway.generate(
+                response = await self.llm_client.generate(
                     messages=[{"role": "user", "content": "请生成修复 diff。"}],
                     system=system_prompt,
                     temperature=0.1,
@@ -560,14 +560,14 @@ class LintWorkflow:
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         memory_index: IndexService,
         schema_loader: SchemaLoader,
         pending_service: PendingService,
         wiki_fs: WikiFS,
         batch_size: int = 50,
     ) -> None:
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.memory_index = memory_index
         self.schema_loader = schema_loader
         self.pending_service = pending_service
@@ -578,8 +578,8 @@ class LintWorkflow:
         """返回工作流步骤列表."""
         return [
             ScanStep(self.memory_index, self.batch_size),
-            AnalyzeStep(self.llm_gateway, self.schema_loader, self.wiki_fs),
-            ProposeFixStep(self.llm_gateway, self.pending_service, self.wiki_fs),
+            AnalyzeStep(self.llm_client, self.schema_loader, self.wiki_fs),
+            ProposeFixStep(self.llm_client, self.pending_service, self.wiki_fs),
             ReportStep(self.wiki_fs),
         ]
 

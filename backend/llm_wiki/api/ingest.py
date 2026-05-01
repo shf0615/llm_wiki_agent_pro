@@ -13,7 +13,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from llm_wiki.fs import WikiFS, WikiNotFoundError
-from llm_wiki.llm_gateway import LLMGateway
+from llm_wiki.llm import LLMGateway
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.memory_index import IndexService
 from llm_wiki.page_service import PageService
 from llm_wiki.pending_service import PendingService
@@ -70,7 +71,7 @@ class PendingChangePreview(BaseModel):
 
 
 def _get_data_dir() -> str:
-    return os.environ.get("LLM_WIKI_DATA_DIR", os.path.expanduser("~/.llm-wiki/data"))
+    return os.environ.get("LLM_WIKI_DATA_DIR", str(Path(__file__).resolve().parents[3] / "data"))
 
 
 def _get_wiki_fs() -> WikiFS:
@@ -81,22 +82,23 @@ def _get_engine() -> WorkflowEngine:
     return WorkflowEngine(Path(_get_data_dir()))
 
 
-def _get_llm_gateway() -> LLMGateway:
+def _get_llm_client() -> LLMClient:
     from llm_wiki.config import ConfigManager
-    from llm_wiki.cost_service import CostRecord, CostService
+    from llm_wiki.cost_service import CostService
 
     data_dir = Path(_get_data_dir())
     config = ConfigManager(data_dir).load()
     cost_service = CostService(data_dir)
 
-    async def _cost_callback(record: CostRecord) -> None:
-        await cost_service.record_cost(record)
-
-    return LLMGateway(
+    gateway = LLMGateway(
         api_key=config.anthropic_api_key or "",
         default_model=config.anthropic_default_model,
         base_url=config.anthropic_base_url,
-        cost_callback=_cost_callback,
+    )
+    return LLMClient(
+        gateway=gateway,
+        cost_service=cost_service,
+        budget_model=getattr(config, "anthropic_budget_model", None) or "claude-haiku-4-5",
     )
 
 
@@ -138,7 +140,7 @@ def _get_pending_service() -> PendingService:
 
 def _get_ingest_workflow() -> IngestWorkflow:
     return IngestWorkflow(
-        llm_gateway=_get_llm_gateway(),
+        llm_client=_get_llm_client(),
         text_extractor=_get_text_extractor(),
         schema_loader=_get_schema_loader(),
         page_service=_get_page_service(),

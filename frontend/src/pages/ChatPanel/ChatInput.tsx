@@ -20,6 +20,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 }) => {
   const [content, setContent] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
+  const dragCounterRef = useRef(0);
+  const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Auto-resize textarea
@@ -53,19 +55,32 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setIsDragOver(true);
+  }, []);
+
+  const handleDragEnter = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current += 1;
+    if (dragCounterRef.current === 1) {
+      setIsDragOver(true);
+    }
   }, []);
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setIsDragOver(false);
+    dragCounterRef.current -= 1;
+    if (dragCounterRef.current <= 0) {
+      dragCounterRef.current = 0;
+      setIsDragOver(false);
+    }
   }, []);
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      dragCounterRef.current = 0;
       setIsDragOver(false);
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         onFileDrop?.(e.dataTransfer.files);
@@ -78,12 +93,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className={`relative border rounded-xl transition-colors ${
         isDragOver
           ? 'border-blue-500 bg-blue-50'
           : 'border-gray-300 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-200'
       }`}
       onDragOver={handleDragOver}
+      onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >

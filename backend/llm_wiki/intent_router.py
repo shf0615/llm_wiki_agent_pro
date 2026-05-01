@@ -9,7 +9,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from llm_wiki.llm_gateway import LLMGateway
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.models import IntentResult
 
 
@@ -83,8 +83,8 @@ class IntentRouter:
     3. LLM 失败时回退到 query 意图
     """
 
-    def __init__(self, llm_gateway: LLMGateway) -> None:
-        self.llm_gateway = llm_gateway
+    def __init__(self, llm_client: LLMClient) -> None:
+        self.llm_client = llm_client
 
     # ------------------------------------------------------------------ #
     #  公共 API
@@ -163,12 +163,12 @@ class IntentRouter:
         current_wiki_id: str | None,
     ) -> IntentResult:
         """使用 budget_model 进行 LLM 意图识别."""
-        response = await self.llm_gateway.generate(
+        response = await self.llm_client.generate(
             messages=[
                 {"role": "user", "content": f"Classify the intent of this message: '{message}'"},
             ],
             system=INTENT_SYSTEM_PROMPT,
-            model=self.llm_gateway.budget_model,
+            model=self.llm_client.budget_model,
             max_tokens=256,
             temperature=0.1,
             operation_type="intent",

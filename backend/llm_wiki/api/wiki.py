@@ -72,7 +72,7 @@ def get_wiki_service() -> WikiService:
 
     生产环境应替换为适当的依赖注入，确保共享同一实例.
     """
-    data_dir = os.environ.get("LLM_WIKI_DATA_DIR", os.path.expanduser("~/.llm-wiki/data"))
+    data_dir = os.environ.get("LLM_WIKI_DATA_DIR", str(Path(__file__).resolve().parents[3] / "data"))
     return WikiService(data_dir)
 
 

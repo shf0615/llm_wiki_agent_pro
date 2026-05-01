@@ -19,7 +19,7 @@ import yaml
 
 from llm_wiki.fs import WikiFS, WikiNotFoundError
 from llm_wiki.intent_router import IntentRouter
-from llm_wiki.llm_gateway import LLMGateway
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.models import ChatMessage, IntentResult
 from llm_wiki.workflow.engine import WorkflowEngine
 from llm_wiki.workflow.ingest import IngestWorkflow
@@ -75,7 +75,7 @@ class ChatService:
         self,
         wiki_fs: WikiFS,
         intent_router: IntentRouter,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         workflow_engine: WorkflowEngine,
         ingest_workflow: IngestWorkflow,
         query_workflow: QueryWorkflow,
@@ -83,7 +83,7 @@ class ChatService:
     ) -> None:
         self.wiki_fs = wiki_fs
         self.intent_router = intent_router
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.workflow_engine = workflow_engine
         self.ingest_workflow = ingest_workflow
         self.query_workflow = query_workflow
@@ -476,6 +476,11 @@ class ChatService:
             return
 
         try:
+            await self._send_message(session_id, {
+                "type": "chunk",
+                "content": f"正在启动 Ingest 任务，处理 {len(source_ids)} 个 source...",
+            })
+
             job_result = await self.ingest_workflow.run(
                 wiki_id=wiki_id,
                 source_ids=source_ids,

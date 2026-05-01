@@ -15,7 +15,8 @@ from typing import Optional
 import yaml
 
 from llm_wiki.fs import WikiFS
-from llm_wiki.llm_gateway import LLMGateway, LLMResponse
+from llm_wiki.llm.models import LLMResponse
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.memory_index import IndexService
 from llm_wiki.models import PageInfo, PendingChange, SearchResult
 from llm_wiki.schema_loader import SchemaLoader, SchemaRules
@@ -75,12 +76,12 @@ class QueryWorkflow:
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         memory_index: IndexService,
         schema_loader: SchemaLoader,
         wiki_fs: WikiFS,
     ):
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.memory_index = memory_index
         self.schema_loader = schema_loader
         self.wiki_fs = wiki_fs
@@ -435,7 +436,7 @@ class QueryWorkflow:
                 messages.append({"role": msg["role"], "content": msg["content"]})
         messages.append({"role": "user", "content": question})
 
-        response = await self.llm_gateway.generate(
+        response = await self.llm_client.generate(
             messages=messages,
             system=system_prompt,
             stream=False,
@@ -482,7 +483,7 @@ class QueryWorkflow:
                 messages.append({"role": msg["role"], "content": msg["content"]})
         messages.append({"role": "user", "content": question})
 
-        stream_iter = await self.llm_gateway.generate(
+        stream_iter = await self.llm_client.generate(
             messages=messages,
             system=system_prompt,
             stream=True,
@@ -772,12 +773,12 @@ class QuerySynthesizeStep(WorkflowStep):
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         schema_loader: SchemaLoader,
         wiki_fs: WikiFS,
     ):
         super().__init__()
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.schema_loader = schema_loader
         self.wiki_fs = wiki_fs
 
@@ -851,7 +852,7 @@ class QuerySynthesizeStep(WorkflowStep):
 
         messages = [{"role": "user", "content": question}]
 
-        response = await self.llm_gateway.generate(
+        response = await self.llm_client.generate(
             messages=messages,
             system=system_prompt,
             stream=False,

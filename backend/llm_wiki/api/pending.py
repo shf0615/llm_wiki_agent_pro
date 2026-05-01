@@ -4,6 +4,7 @@
 """
 
 from __future__ import annotations
+from pathlib import Path
 
 import os
 from typing import Optional
@@ -78,7 +79,7 @@ class BatchApproveResponse(BaseModel):
 def get_pending_service() -> PendingService:
     """获取 PendingService 实例."""
     data_dir = os.environ.get(
-        "LLM_WIKI_DATA_DIR", os.path.expanduser("~/.llm-wiki/data")
+        "LLM_WIKI_DATA_DIR", str(Path(__file__).resolve().parents[3] / "data")
     )
     wiki_fs = WikiFS(data_dir)
     index_service = IndexService()

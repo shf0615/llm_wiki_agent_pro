@@ -1,6 +1,7 @@
 """Cost API router - Budget tracking and cost management endpoints."""
 
 from __future__ import annotations
+from pathlib import Path
 
 from typing import Any
 
@@ -55,7 +56,7 @@ def get_cost_service() -> CostService:
     """
     import os
 
-    data_dir = os.environ.get("LLM_WIKI_DATA_DIR", os.path.expanduser("~/.llm-wiki/data"))
+    data_dir = os.environ.get("LLM_WIKI_DATA_DIR", str(Path(__file__).resolve().parents[3] / "data"))
     return CostService(data_dir)
 
 

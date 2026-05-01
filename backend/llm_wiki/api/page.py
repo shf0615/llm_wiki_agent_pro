@@ -4,6 +4,7 @@
 """
 
 from __future__ import annotations
+from pathlib import Path
 
 import os
 from typing import Optional
@@ -97,7 +98,7 @@ def set_index_service(index_service: IndexService) -> None:
 def get_page_service() -> PageService:
     """获取 PageService 实例（使用全局 IndexService，未设置则回退到本地构建）."""
     data_dir = os.environ.get(
-        "LLM_WIKI_DATA_DIR", os.path.expanduser("~/.llm-wiki/data")
+        "LLM_WIKI_DATA_DIR", str(Path(__file__).resolve().parents[3] / "data")
     )
     wiki_fs = WikiFS(data_dir)
     if _global_index_service is not None:

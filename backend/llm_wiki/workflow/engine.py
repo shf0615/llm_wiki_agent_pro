@@ -111,6 +111,7 @@ class WorkflowEngine:
         self.data_dir = Path(data_dir)
         self.jobs_dir = self.data_dir / "jobs"
         self._lock = asyncio.Lock()
+        self._bg_tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ #
     #  公共 API
@@ -168,9 +169,11 @@ class WorkflowEngine:
         self._save_checkpoint(checkpoint)
 
         if background:
-            asyncio.create_task(
+            task = asyncio.create_task(
                 self._execute_steps_bg(checkpoint, steps, context),
             )
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
             return JobResult(
                 job_id=job_id,
                 status="planning",

@@ -46,10 +46,13 @@ else
 fi
 
 # 5. 启动服务
+# 数据目录：优先使用环境变量，否则使用项目目录下的 data/
+LLM_WIKI_DATA_DIR="${LLM_WIKI_DATA_DIR:-$SCRIPT_DIR/data}"
+
 echo ""
 echo "=== 启动 LLM Wiki 服务 ==="
 echo "    地址: http://${LLM_WIKI_HOST:-127.0.0.1}:${LLM_WIKI_PORT:-8000}"
-echo "    数据目录: ${LLM_WIKI_DATA_DIR:-~/.llm-wiki/data}"
+echo "    数据目录: $LLM_WIKI_DATA_DIR"
 echo ""
 
 cd backend

@@ -24,7 +24,8 @@ from typing import Any, Optional
 import yaml
 
 from llm_wiki.fs import WikiFS, WikiNotFoundError
-from llm_wiki.llm_gateway import LLMGateway, LLMResponse
+from llm_wiki.llm.models import LLMResponse
+from llm_wiki.llm_client import LLMClient
 from llm_wiki.memory_index import IndexService
 from llm_wiki.models import PendingChange
 from llm_wiki.page_service import PageService
@@ -262,12 +263,12 @@ class PlanStep(WorkflowStep):
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         schema_loader: SchemaLoader,
         page_service: PageService,
     ) -> None:
         super().__init__()
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.schema_loader = schema_loader
         self.page_service = page_service
 
@@ -318,10 +319,10 @@ class PlanStep(WorkflowStep):
             ]
 
             try:
-                response: LLMResponse = await self.llm_gateway.generate(
+                response: LLMResponse = await self.llm_client.generate(
                     messages=messages,
                     system=system_prompt,
-                    model=self.llm_gateway.default_model,  # Plan 使用主力模型，提升分析质量
+                    model=self.llm_client.default_model,  # Plan 使用主力模型，提升分析质量
                     max_tokens=8192,  # 增大输出容量，支持更多页面识别
                     temperature=0.3,
                     operation_type="ingest",
@@ -531,12 +532,12 @@ class DraftStep(WorkflowStep):
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         schema_loader: SchemaLoader,
         page_service: PageService,
     ) -> None:
         super().__init__()
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.schema_loader = schema_loader
         self.page_service = page_service
 
@@ -599,10 +600,10 @@ class DraftStep(WorkflowStep):
 
             async with semaphore:
                 try:
-                    response: LLMResponse = await self.llm_gateway.generate(
+                    response: LLMResponse = await self.llm_client.generate(
                         messages=messages,
                         system=system_prompt,
-                        model=self.llm_gateway.default_model,
+                        model=self.llm_client.default_model,
                         max_tokens=8192,
                         temperature=0.5,
                         operation_type="ingest",
@@ -880,14 +881,14 @@ class IngestWorkflow:
 
     def __init__(
         self,
-        llm_gateway: LLMGateway,
+        llm_client: LLMClient,
         text_extractor: TextExtractor,
         schema_loader: SchemaLoader,
         page_service: PageService,
         pending_service: PendingService,
         wiki_fs: WikiFS,
     ) -> None:
-        self.llm_gateway = llm_gateway
+        self.llm_client = llm_client
         self.text_extractor = text_extractor
         self.schema_loader = schema_loader
         self.page_service = page_service
@@ -899,8 +900,8 @@ class IngestWorkflow:
         """返回工作流步骤列表."""
         return [
             ExtractStep(self.text_extractor),
-            PlanStep(self.llm_gateway, self.schema_loader, self.page_service),
-            DraftStep(self.llm_gateway, self.schema_loader, self.page_service),
+            PlanStep(self.llm_client, self.schema_loader, self.page_service),
+            DraftStep(self.llm_client, self.schema_loader, self.page_service),
             CommitPendingStep(self.pending_service),
         ]
 

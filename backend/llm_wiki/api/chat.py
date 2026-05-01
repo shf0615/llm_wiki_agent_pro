@@ -65,8 +65,10 @@ async def chat_websocket(websocket: WebSocket, session_id: str) -> None:
     except WebSocketDisconnect:
         # 客户端断开连接
         await _chat_service.disconnect(session_id)
-    except Exception:
+    except Exception as exc:
         # 异常断开
+        import traceback
+        traceback.print_exc()
         await _chat_service.disconnect(session_id)
 
 
