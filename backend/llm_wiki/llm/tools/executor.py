@@ -6,10 +6,19 @@ until the model produces a final response without tool calls.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from llm_wiki.llm.gateway import LLMGateway
 from llm_wiki.llm.models import LLMResponse
+
+
+# Type alias for the LLM generate function that ToolExecutor expects.
+# Matches LLMGateway.generate and LLMClient.generate (core args).
+LLMGenerateFn = Callable[..., Awaitable[LLMResponse]]
+
+
+# Callback type: (tool_name, arguments) -> None | Awaitable[None]
+ToolCallCallback = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 
 
 class ToolExecutor:
@@ -17,7 +26,7 @@ class ToolExecutor:
 
     Usage:
         gateway = LLMGateway(api_key="...")
-        executor = ToolExecutor(gateway, tools=[BashTool(), SkillTool(registry)])
+        executor = ToolExecutor(gateway.generate, tools=[BashTool(), SkillTool(registry)])
         response = await executor.run(
             messages=[{"role": "user", "content": "List files in the project"}],
             system="You are a helpful assistant.",
@@ -25,9 +34,15 @@ class ToolExecutor:
         print(response.content)
     """
 
-    def __init__(self, gateway: LLMGateway, tools: list[Any]) -> None:
-        self.gateway = gateway
+    def __init__(
+        self,
+        llm_generate: LLMGenerateFn,
+        tools: list[Any],
+        on_tool_call: ToolCallCallback | None = None,
+    ) -> None:
+        self.llm_generate = llm_generate
         self.tools = {t.name: t for t in tools}
+        self.on_tool_call = on_tool_call
 
     def _to_anthropic_tools(self) -> list[dict[str, Any]]:
         """Convert registered tools to Anthropic API tool schema."""
@@ -65,7 +80,7 @@ class ToolExecutor:
         tool_specs = self._to_anthropic_tools()
 
         for _ in range(max_rounds):
-            response = await self.gateway.generate(
+            response = await self.llm_generate(
                 messages=messages,
                 system=system,
                 model=model,
@@ -92,6 +107,11 @@ class ToolExecutor:
 
             # Execute each tool call and append results
             for tc in response.tool_calls:
+                if self.on_tool_call:
+                    cb_result = self.on_tool_call(tc.name, tc.arguments)
+                    if cb_result is not None:
+                        await cb_result
+
                 tool = self.tools.get(tc.name)
                 if tool is None:
                     result = f"Error: tool '{tc.name}' not found"

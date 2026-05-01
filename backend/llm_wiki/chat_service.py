@@ -20,6 +20,7 @@ import yaml
 from llm_wiki.fs import WikiFS, WikiNotFoundError
 from llm_wiki.intent_router import IntentRouter
 from llm_wiki.llm_client import LLMClient
+from llm_wiki.llm.tools.executor import ToolExecutor
 from llm_wiki.models import ChatMessage, IntentResult
 from llm_wiki.workflow.engine import WorkflowEngine
 from llm_wiki.workflow.ingest import IngestWorkflow
@@ -80,6 +81,7 @@ class ChatService:
         ingest_workflow: IngestWorkflow,
         query_workflow: QueryWorkflow,
         lint_workflow: LintWorkflow,
+        tool_executor: ToolExecutor | None = None,
     ) -> None:
         self.wiki_fs = wiki_fs
         self.intent_router = intent_router
@@ -88,6 +90,7 @@ class ChatService:
         self.ingest_workflow = ingest_workflow
         self.query_workflow = query_workflow
         self.lint_workflow = lint_workflow
+        self.tool_executor = tool_executor
 
         # 会话管理
         self._sessions: dict[str, SessionState] = {}
@@ -358,7 +361,7 @@ class ChatService:
         intent: IntentResult,
         wiki_id: str | None,
     ) -> None:
-        """处理 chat 意图 —— 带历史上下文的多轮对话."""
+        """处理 chat 意图 —— 带历史上下文的多轮对话（支持 agent 工具模式）."""
         if not wiki_id:
             await self._send_message(session_id, {
                 "type": "done",
@@ -399,8 +402,15 @@ class ChatService:
                     "content": msg.content,
                 })
 
+        # Agent 模式：使用 ToolExecutor（如果可用）
+        if self.tool_executor is not None:
+            await self._handle_agent_chat(
+                session_id, wiki_id, question, chat_history, answer_id
+            )
+            return
+
+        # 传统模式：流式 QueryWorkflow
         try:
-            # 启动带历史的流式 Query
             stream_iter = await self.query_workflow.query(
                 wiki_id=wiki_id,
                 question=question,
@@ -408,7 +418,6 @@ class ChatService:
                 history=chat_history,
             )
 
-            # 流式输出到 WebSocket
             full_answer = ""
             async for chunk in stream_iter:
                 full_answer += chunk
@@ -417,10 +426,8 @@ class ChatService:
                     "content": chunk,
                 })
 
-            # 提取引用（从完整回答中解析）
             citations = self._extract_citations_from_answer(full_answer)
 
-            # 发送完成消息
             await self._send_message(session_id, {
                 "type": "done",
                 "content": full_answer,
@@ -428,7 +435,6 @@ class ChatService:
                 "citations": citations,
             })
 
-            # 保存助手消息
             assistant_msg = ChatMessage(
                 role="assistant",
                 content=full_answer,
@@ -440,6 +446,75 @@ class ChatService:
 
         except Exception as exc:
             await self._send_error(session_id, "CHAT_ERROR", f"Chat failed: {exc}")
+
+    async def _handle_agent_chat(
+        self,
+        session_id: str,
+        wiki_id: str,
+        question: str,
+        chat_history: list[dict],
+        answer_id: str,
+    ) -> None:
+        """Agent 模式：使用 ToolExecutor 让 LLM 自主调用工具."""
+        from llm_wiki.agent.skills import build_agent_system_prompt
+
+        messages: list[dict] = []
+        for msg in chat_history:
+            messages.append({"role": msg["role"], "content": msg["content"]})
+        messages.append({"role": "user", "content": question})
+
+        system = build_agent_system_prompt(wiki_id)
+
+        # 构造 tool-call 状态回调，通过 WebSocket 通知用户
+        async def _on_tool_call(tool_name: str, arguments: dict) -> None:
+            args_summary = json.dumps(arguments, ensure_ascii=False)[:200]
+            await self._send_message(session_id, {
+                "type": "agent_step",
+                "step": "tool_call",
+                "tool_name": tool_name,
+                "arguments": args_summary,
+                "content": f"正在使用 {tool_name}...",
+            })
+
+        try:
+            # 临时替换 callback（原 executor 在初始化时绑定了空 callback）
+            original_cb = self.tool_executor.on_tool_call
+            self.tool_executor.on_tool_call = _on_tool_call
+
+            response = await self.tool_executor.run(
+                messages=messages,
+                system=system,
+                max_tokens=4096,
+                temperature=0.7,
+                max_rounds=10,
+            )
+
+            self.tool_executor.on_tool_call = original_cb
+
+            full_answer = response.content or ""
+            citations = self._extract_citations_from_answer(full_answer)
+
+            await self._send_message(session_id, {
+                "type": "done",
+                "content": full_answer,
+                "answer_id": answer_id,
+                "citations": citations,
+            })
+
+            assistant_msg = ChatMessage(
+                role="assistant",
+                content=full_answer,
+                wiki_id=wiki_id,
+                citations=citations,
+                timestamp=datetime.now(timezone.utc),
+            )
+            await self._append_message(session_id, assistant_msg)
+
+        except Exception as exc:
+            # 恢复 callback
+            if hasattr(self, "tool_executor") and self.tool_executor:
+                self.tool_executor.on_tool_call = original_cb
+            await self._send_error(session_id, "AGENT_ERROR", f"Agent failed: {exc}")
 
     async def _handle_ingest(
         self,

@@ -20,6 +20,7 @@ from llm_wiki.api.page import router as page_router, set_index_service
 from llm_wiki.api.pending import router as pending_router
 from llm_wiki.api.source import router as source_router
 from llm_wiki.api.wiki import router as wiki_router
+from llm_wiki.agent.skills import build_agent_system_prompt, build_agent_tools
 from llm_wiki.chat_service import ChatService
 from llm_wiki.config import ConfigManager
 from llm_wiki.cost_service import CostService
@@ -27,6 +28,8 @@ from llm_wiki.fs import WikiFS
 from llm_wiki.intent_router import IntentRouter
 from llm_wiki.llm import LLMGateway
 from llm_wiki.llm_client import LLMClient
+from llm_wiki.llm.models import LLMResponse
+from llm_wiki.llm.tools.executor import ToolExecutor
 from llm_wiki.memory_index import IndexService
 from llm_wiki.page_service import PageService
 from llm_wiki.pending_service import PendingService
@@ -109,6 +112,45 @@ def _build_app() -> FastAPI:
         batch_size=50,
     )
 
+    # Agent tool-use setup
+    registry, agent_tools = build_agent_tools(
+        wiki_fs=wiki_fs,
+        memory_index=index_service,
+        project_root=str(data_dir.parent),
+        allow_dangerous_bash=False,
+    )
+
+    # Wrap LLMClient.generate so it matches the signature ToolExecutor expects
+    # (drops stream/business-context args, forces non-streaming)
+    async def _agent_generate(
+        messages,
+        model=None,
+        system=None,
+        max_tokens=4096,
+        temperature=0.7,
+        tools=None,
+    ) -> LLMResponse:
+        response = await llm_client.generate(
+            messages=messages,
+            model=model,
+            system=system,
+            stream=False,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            tools=tools,
+            operation_type="agent",
+        )
+        # LLMClient.generate returns LLMResponse | AsyncIterator[str];
+        # agent mode is always non-streaming.
+        if isinstance(response, LLMResponse):
+            return response
+        raise RuntimeError("Agent mode requires non-streaming LLM response")
+
+    tool_executor = ToolExecutor(
+        llm_generate=_agent_generate,
+        tools=agent_tools,
+    )
+
     # ChatService 注入
     chat_service = ChatService(
         wiki_fs=wiki_fs,
@@ -118,6 +160,7 @@ def _build_app() -> FastAPI:
         ingest_workflow=ingest_workflow,
         query_workflow=query_workflow,
         lint_workflow=lint_workflow,
+        tool_executor=tool_executor,
     )
     set_chat_service(chat_service)
     set_index_service(index_service)
