@@ -198,10 +198,8 @@ class IndexService:
             if self.deserialize(index_path, wiki_path):
                 return True
 
-        # 缓存不存在或过期，重建
-        self.index = MemoryIndex()
+        # 缓存不存在或过期，重建当前 wiki（不清空其他 wiki 的数据）
         self.build_from_wiki(wiki_path, wiki_id)
-        self.serialize(index_path)
         return False
 
     # ------------------------------------------------------------------
@@ -645,9 +643,8 @@ class IndexService:
             if not self._is_index_fresh(index_path, wiki_path):
                 return False
 
-        # 重建索引
-        self.index = MemoryIndex()
-        self.index.total_docs = data.get("total_docs", 0)
+        # 增量加载到现有索引（不清空其他 wiki 的数据）
+        self.index.total_docs += data.get("total_docs", 0)
 
         # 加载倒排索引
         for term, pages in data.get("term_pages", {}).items():

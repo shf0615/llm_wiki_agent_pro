@@ -26,7 +26,7 @@ from llm_wiki.workflow.ingest import (
     SourceNotFoundError,
 )
 
-router = APIRouter(tags=["ingest"])
+router = APIRouter(prefix="/api", tags=["ingest"])
 
 
 # ---------------------------------------------------------------------------
@@ -83,11 +83,20 @@ def _get_engine() -> WorkflowEngine:
 
 def _get_llm_gateway() -> LLMGateway:
     from llm_wiki.config import ConfigManager
-    config = ConfigManager(Path(_get_data_dir())).load()
+    from llm_wiki.cost_service import CostRecord, CostService
+
+    data_dir = Path(_get_data_dir())
+    config = ConfigManager(data_dir).load()
+    cost_service = CostService(data_dir)
+
+    async def _cost_callback(record: CostRecord) -> None:
+        await cost_service.record_cost(record)
+
     return LLMGateway(
         api_key=config.anthropic_api_key or "",
         default_model=config.anthropic_default_model,
         base_url=config.anthropic_base_url,
+        cost_callback=_cost_callback,
     )
 
 
@@ -99,17 +108,31 @@ def _get_schema_loader() -> SchemaLoader:
     return SchemaLoader()
 
 
+# 共享 IndexService 缓存（与 api.page 保持一致，启动时从文件系统重建）
+_index_services: dict[str, IndexService] = {}
+
+
+def _get_shared_index_service() -> IndexService:
+    """获取共享的 IndexService 实例（按数据目录缓存）."""
+    data_dir = _get_data_dir()
+    if data_dir not in _index_services:
+        index_service = IndexService()
+        wiki_fs = WikiFS(Path(data_dir))
+        for wiki in wiki_fs.list_wikis():
+            index_service.build_from_wiki(wiki.base_path, wiki.slug)
+        _index_services[data_dir] = index_service
+    return _index_services[data_dir]
+
+
 def _get_page_service() -> PageService:
-    from llm_wiki.memory_index import IndexService
     wiki_fs = _get_wiki_fs()
-    index_service = IndexService()
+    index_service = _get_shared_index_service()
     return PageService(wiki_fs, index_service)
 
 
 def _get_pending_service() -> PendingService:
-    from llm_wiki.memory_index import IndexService
     wiki_fs = _get_wiki_fs()
-    index_service = IndexService()
+    index_service = _get_shared_index_service()
     return PendingService(wiki_fs, index_service)
 
 
@@ -129,7 +152,7 @@ def _get_ingest_workflow() -> IngestWorkflow:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/wikis/{wiki_id}/ingest", response_model=StartIngestResponse, status_code=202)
+@router.post("/wikis/{wiki_id}/ingest", response_model=StartIngestResponse, status_code=202)
 async def start_ingest(wiki_id: str, request: StartIngestRequest) -> StartIngestResponse:
     """启动 Ingest 工作流.
 
@@ -151,6 +174,7 @@ async def start_ingest(wiki_id: str, request: StartIngestRequest) -> StartIngest
             wiki_id=wiki_id,
             source_ids=request.source_ids,
             engine=engine,
+            background=True,
         )
     except SourceNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -173,7 +197,7 @@ async def start_ingest(wiki_id: str, request: StartIngestRequest) -> StartIngest
     )
 
 
-@router.get("/api/wikis/{wiki_id}/jobs/{job_id}", response_model=JobStatusResponse)
+@router.get("/wikis/{wiki_id}/ingest/jobs/{job_id}", response_model=JobStatusResponse)
 async def get_job_status(wiki_id: str, job_id: str) -> JobStatusResponse:
     """查询 Ingest 任务状态.
 

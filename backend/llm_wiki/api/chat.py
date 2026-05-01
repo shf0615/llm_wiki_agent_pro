@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+import yaml
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 router = APIRouter()
 
@@ -66,3 +68,36 @@ async def chat_websocket(websocket: WebSocket, session_id: str) -> None:
     except Exception:
         # 异常断开
         await _chat_service.disconnect(session_id)
+
+
+@router.get("/api/wikis/{wiki_id}/chat/history")
+async def get_chat_history(wiki_id: str) -> list[dict]:
+    """获取 Wiki 的 Chat 历史记录.
+
+    扫描所有 chat-history YAML 文件，返回 current_wiki_id 匹配的消息列表.
+    """
+    if _chat_service is None:
+        raise HTTPException(status_code=503, detail="Chat service not initialized")
+
+    history_dir = _chat_service.wiki_fs.data_dir / "chat-history"
+    if not history_dir.exists():
+        return []
+
+    messages: list[dict] = []
+    for history_file in history_dir.glob("*.yaml"):
+        try:
+            data = yaml.safe_load(history_file.read_text(encoding="utf-8")) or {}
+            if data.get("current_wiki_id") == wiki_id:
+                for msg in data.get("messages", []):
+                    messages.append({
+                        "role": msg.get("role"),
+                        "content": msg.get("content"),
+                        "wiki_id": msg.get("wiki_id"),
+                        "citations": msg.get("citations", []),
+                        "timestamp": msg.get("timestamp"),
+                    })
+        except Exception:
+            continue
+
+    messages.sort(key=lambda m: m.get("timestamp", ""))
+    return messages

@@ -19,7 +19,7 @@ export const BudgetForm: React.FC<BudgetFormProps> = ({
   useEffect(() => {
     if (budget) {
       setLimit(budget.limit > 0 ? String(budget.limit) : '');
-      setAlertThreshold(String(budget.alert_threshold));
+      setAlertThreshold(String(Math.round(budget.alert_threshold * 100)));
     }
   }, [budget]);
 
@@ -29,7 +29,7 @@ export const BudgetForm: React.FC<BudgetFormProps> = ({
     const thresholdNum = parseFloat(alertThreshold);
     if (isNaN(limitNum) || limitNum < 0) return;
     if (isNaN(thresholdNum) || thresholdNum < 0 || thresholdNum > 100) return;
-    onSave(limitNum, thresholdNum);
+    onSave(limitNum, thresholdNum / 100);
   };
 
   const limitNum = parseFloat(limit) || 0;

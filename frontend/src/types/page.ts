@@ -16,3 +16,10 @@ export interface PageDetail extends PageInfo {
   incoming_links: string[];
   created_at: string;
 }
+
+export interface SearchHit {
+  page_path: string;
+  title: string;
+  score: number;
+  highlights: string[];
+}

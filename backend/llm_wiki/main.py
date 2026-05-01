@@ -8,20 +8,21 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from llm_wiki.api.chat import router as chat_router, set_chat_service
 from llm_wiki.api.cost import router as cost_router
 from llm_wiki.api.ingest import router as ingest_router
-from llm_wiki.api.lint import router as lint_router
-from llm_wiki.api.page import router as page_router
+from llm_wiki.api.lint import router as lint_router, set_index_service as set_lint_index_service, set_wiki_fs as set_lint_wiki_fs
+from llm_wiki.api.page import router as page_router, set_index_service
 from llm_wiki.api.pending import router as pending_router
 from llm_wiki.api.source import router as source_router
 from llm_wiki.api.wiki import router as wiki_router
 from llm_wiki.chat_service import ChatService
 from llm_wiki.config import ConfigManager
+from llm_wiki.cost_service import CostRecord, CostService
 from llm_wiki.fs import WikiFS
 from llm_wiki.intent_router import IntentRouter
 from llm_wiki.llm_gateway import LLMGateway
@@ -54,15 +55,24 @@ def _build_app() -> FastAPI:
 
     # 配置与 LLM Gateway
     config = ConfigManager(data_dir).load()
+    cost_service = CostService(data_dir)
+
+    async def _cost_callback(record: CostRecord) -> None:
+        await cost_service.record_cost(record)
+
     llm_gateway = LLMGateway(
         api_key=config.anthropic_api_key or "",
         default_model=config.anthropic_default_model,
         base_url=config.anthropic_base_url,
+        cost_callback=_cost_callback,
     )
 
     # 核心服务
     wiki_fs = WikiFS(data_dir)
     index_service = IndexService()
+    # 启动时扫描所有 wiki 构建内存索引
+    for wiki in wiki_fs.list_wikis():
+        index_service.build_from_wiki(wiki.base_path, wiki.slug)
     page_service = PageService(wiki_fs, index_service)
     pending_service = PendingService(wiki_fs, index_service)
     intent_router = IntentRouter(llm_gateway)
@@ -105,6 +115,9 @@ def _build_app() -> FastAPI:
         lint_workflow=lint_workflow,
     )
     set_chat_service(chat_service)
+    set_index_service(index_service)
+    set_lint_index_service(index_service)
+    set_lint_wiki_fs(wiki_fs)
 
     # FastAPI App
     app = FastAPI(
@@ -144,7 +157,25 @@ def _build_app() -> FastAPI:
         None,
     )
     if frontend_dist:
-        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="static")
+        from fastapi.responses import FileResponse
+
+        # Serve static assets (JS/CSS) — no SPA fallback here
+        app.mount(
+            "/assets",
+            StaticFiles(directory=str(frontend_dist / "assets"), check_dir=False),
+            name="assets",
+        )
+
+        # SPA fallback: serve index.html for root and all non-API routes
+        @app.get("/")
+        async def spa_root() -> FileResponse:
+            return FileResponse(frontend_dist / "index.html")
+
+        @app.get("/{path:path}")
+        async def spa_fallback(path: str) -> FileResponse:
+            if path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            return FileResponse(frontend_dist / "index.html")
 
     return app
 

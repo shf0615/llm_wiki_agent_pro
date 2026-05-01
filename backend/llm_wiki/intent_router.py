@@ -20,6 +20,7 @@ from llm_wiki.models import IntentResult
 INTENT_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("switch_wiki", re.compile(r"^/switch\s+(.+)$", re.IGNORECASE)),
     ("switch_wiki", re.compile(r"^切换到\s*(.+)$", re.IGNORECASE)),
+    ("query", re.compile(r"^/query\s+(.+)$", re.IGNORECASE)),
     ("ingest", re.compile(r"^/ingest(?:\s+(.+))?$", re.IGNORECASE)),
     ("ingest", re.compile(r"^(?:ingest|处理|帮我处理)\s*(.+)$", re.IGNORECASE)),
     ("lint", re.compile(r"^/lint$", re.IGNORECASE)),
@@ -45,8 +46,9 @@ QUESTION_PATTERNS: list[re.Pattern] = [
 INTENT_SYSTEM_PROMPT = """You are an intent classifier for a knowledge wiki system.
 
 Available intents:
+- chat: User is having a multi-turn conversation with memory (default for questions)
+- query: User wants a one-time wiki-based search answer (explicit /query only)
 - ingest: User wants to process/ingest a source document into the wiki
-- query: User is asking a question or seeking information (default)
 - lint: User wants to run a health check on the wiki
 - edit: User wants to edit a specific wiki page
 - switch_wiki: User wants to switch to a different wiki
@@ -55,14 +57,15 @@ Available intents:
 
 Respond ONLY with a JSON object in this exact format:
 {
-  "intent": "ingest|query|lint|edit|switch_wiki|archive|unknown",
+  "intent": "chat|query|ingest|lint|edit|switch_wiki|archive|unknown",
   "params": {},
   "confidence": 0.95
 }
 
 Params guidelines:
+- chat: {"question": "the user's question or message"}
+- query: {"question": "the user's explicit query"}
 - ingest: {"source_hint": "optional description of what to ingest"}
-- query: {"question": "the user's question"}
 - lint: {}
 - edit: {"page_path": "path to the page"}
 - switch_wiki: {"wiki_name": "name of the wiki to switch to"}
@@ -238,8 +241,11 @@ class IntentRouter:
                 params["source_hint"] = ""
         elif intent == "edit" and groups:
             params["page_path"] = groups[0].strip()
-        elif intent == "query":
-            params["question"] = text
+        elif intent in ("chat", "query"):
+            if groups and groups[0]:
+                params["question"] = groups[0].strip()
+            else:
+                params["question"] = text
 
         return params
 

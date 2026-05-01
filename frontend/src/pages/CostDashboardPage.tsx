@@ -1,32 +1,94 @@
+import { useEffect, useState, useCallback } from 'react';
 import { useCostStore } from '@/stores/costStore';
+import { Spinner } from '@/components/Spinner';
+import { toast } from '@/components/Toast';
+import { costApi } from '@/pages/CostDashboard/api';
+import { MonthlyOverviewCard } from '@/pages/CostDashboard/MonthlyOverviewCard';
+import { BudgetForm } from '@/pages/CostDashboard/BudgetForm';
+import { CostTrends } from '@/pages/CostDashboard/CostTrends';
+import { AlertStatus } from '@/pages/CostDashboard/AlertStatus';
 
 export default function CostDashboardPage() {
-  const { summary, budget } = useCostStore();
+  const { summary, budget, setSummary, setBudget, isLoading, error, setLoading, setError } =
+    useCostStore();
+  const [isSaving, setIsSaving] = useState(false);
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [summaryData, budgetData] = await Promise.all([
+        costApi.getSummary(),
+        costApi.getBudget(),
+      ]);
+      setSummary(summaryData);
+      setBudget(budgetData);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to load cost data';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }, [setSummary, setBudget, setLoading, setError]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const handleSaveBudget = useCallback(
+    async (limit: number, alertThreshold: number) => {
+      setIsSaving(true);
+      try {
+        const updated = await costApi.setBudget(limit, alertThreshold);
+        setBudget(updated);
+        toast.success('Budget settings saved successfully');
+        const summaryData = await costApi.getSummary();
+        setSummary(summaryData);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to save budget';
+        toast.error(message);
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [setBudget, setSummary],
+  );
+
+  if (isLoading && !summary && !budget) {
+    return (
+      <div className="flex items-center justify-center h-full min-h-[300px]">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
 
   return (
-    <div className="max-w-4xl mx-auto">
-      <h2 className="text-2xl font-bold text-gray-900 mb-6">Cost Dashboard</h2>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-        <div className="p-4 bg-white rounded-lg border border-gray-200">
-          <p className="text-sm text-gray-500">This Month</p>
-          <p className="text-2xl font-bold text-gray-900">
-            ${summary?.total_cost_usd.toFixed(2) ?? '0.00'}
-          </p>
-        </div>
-        <div className="p-4 bg-white rounded-lg border border-gray-200">
-          <p className="text-sm text-gray-500">Budget Usage</p>
-          <p className="text-2xl font-bold text-gray-900">
-            {summary?.budget_usage_percent.toFixed(1) ?? '0'}%
-          </p>
-        </div>
-        <div className="p-4 bg-white rounded-lg border border-gray-200">
-          <p className="text-sm text-gray-500">Status</p>
-          <p className="text-2xl font-bold capitalize text-gray-900">
-            {budget?.status ?? 'normal'}
-          </p>
-        </div>
+    <div className="max-w-7xl mx-auto space-y-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold text-gray-900">Cost Dashboard</h2>
+        <button
+          onClick={fetchData}
+          disabled={isLoading}
+          className="text-sm text-blue-600 hover:text-blue-800 disabled:text-gray-400 font-medium"
+        >
+          {isLoading ? 'Refreshing...' : 'Refresh'}
+        </button>
       </div>
-      <p className="text-gray-400">Cost dashboard placeholder. Will show charts and detailed breakdown.</p>
+
+      {error && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+          {error}
+        </div>
+      )}
+
+      <MonthlyOverviewCard summary={summary} budget={budget} />
+
+      <AlertStatus budget={budget} />
+
+      <CostTrends summary={summary} />
+
+      <BudgetForm budget={budget} onSave={handleSaveBudget} isSaving={isSaving} />
     </div>
   );
 }

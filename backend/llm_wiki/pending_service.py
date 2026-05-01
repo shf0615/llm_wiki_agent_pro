@@ -449,17 +449,26 @@ class PendingService:
         index_path = self._to_index_path(change.target_path)
 
         if change.operation_type == "create":
-            # 新建页面
-            if target_file.exists():
-                raise DiffApplyError(f"Target file already exists: {change.target_path}")
+            # 新建页面（如已存在则转为更新，避免重复 ingest 时失败）
             new_content = _apply_unified_diff("", change.diff_content, change.target_path)
-            self.wiki_fs.safe_write(target_file, new_content)
+            if target_file.exists():
+                # 文件已存在：覆盖内容并更新索引
+                original = target_file.read_text(encoding="utf-8")
+                new_content = _apply_unified_diff(original, change.diff_content, change.target_path)
+                self.wiki_fs.safe_write(target_file, new_content)
 
-            # 解析 frontmatter 更新索引
-            from llm_wiki.page_service import PageService
-            ps = PageService(self.wiki_fs, self.index)
-            fm, _ = ps._extract_frontmatter(new_content)
-            self.index.add_page(index_path, new_content, fm, wiki_id)
+                from llm_wiki.page_service import PageService
+                ps = PageService(self.wiki_fs, self.index)
+                fm, _ = ps._extract_frontmatter(new_content)
+                self.index.update_page(index_path, new_content, fm, wiki_id)
+            else:
+                # 新建文件
+                self.wiki_fs.safe_write(target_file, new_content)
+
+                from llm_wiki.page_service import PageService
+                ps = PageService(self.wiki_fs, self.index)
+                fm, _ = ps._extract_frontmatter(new_content)
+                self.index.add_page(index_path, new_content, fm, wiki_id)
 
         elif change.operation_type == "update":
             # 更新页面

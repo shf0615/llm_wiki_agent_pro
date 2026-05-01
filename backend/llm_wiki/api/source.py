@@ -22,7 +22,7 @@ from llm_wiki.source_service import (
 )
 from llm_wiki.fs import WikiNotFoundError
 
-router = APIRouter(tags=["sources"])
+router = APIRouter(prefix="/api", tags=["sources"])
 
 
 # ---------------------------------------------------------------------------
@@ -37,6 +37,7 @@ class SourceResponse(BaseModel):
     size: int = Field(..., description="文件大小（字节）")
     content_type: str = Field(..., description="MIME 类型")
     extract_status: str = Field(..., description="文本提取状态: pending | extracting | done | failed")
+    ingest_status: str = Field(..., description="Ingest 状态: pending | ingesting | done | failed")
     page_count: Optional[int] = Field(None, description="PDF 页数（如适用）")
     created_at: str = Field(..., description="创建时间 (ISO 8601)")
 
@@ -83,7 +84,7 @@ def get_source_service() -> SourceService:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/wikis/{wiki_id}/sources", response_model=UploadSourceResponse, status_code=201)
+@router.post("/wikis/{wiki_id}/sources", response_model=UploadSourceResponse, status_code=201)
 async def upload_source(
     wiki_id: str,
     file: UploadFile = File(..., description="要上传的文件"),
@@ -139,7 +140,7 @@ async def upload_source(
     )
 
 
-@router.get("/api/wikis/{wiki_id}/sources", response_model=list[SourceResponse])
+@router.get("/wikis/{wiki_id}/sources", response_model=list[SourceResponse])
 async def list_sources(wiki_id: str) -> list[SourceResponse]:
     """列出 Wiki 中的所有 Source.
 
@@ -163,6 +164,7 @@ async def list_sources(wiki_id: str) -> list[SourceResponse]:
             size=r.file_size,
             content_type=r.content_type,
             extract_status=r.extract_status,
+            ingest_status=r.ingest_status,
             page_count=r.page_count,
             created_at=r.created_at,
         )
@@ -170,7 +172,7 @@ async def list_sources(wiki_id: str) -> list[SourceResponse]:
     ]
 
 
-@router.get("/api/wikis/{wiki_id}/sources/{source_id}/impact", response_model=ImpactReportResponse)
+@router.get("/wikis/{wiki_id}/sources/{source_id}/impact", response_model=ImpactReportResponse)
 async def get_impact_report(wiki_id: str, source_id: str) -> ImpactReportResponse:
     """获取 Source 删除的影响报告预检.
 
@@ -198,7 +200,7 @@ async def get_impact_report(wiki_id: str, source_id: str) -> ImpactReportRespons
     )
 
 
-@router.delete("/api/wikis/{wiki_id}/sources/{source_id}")
+@router.delete("/wikis/{wiki_id}/sources/{source_id}")
 async def delete_source(
     wiki_id: str,
     source_id: str,

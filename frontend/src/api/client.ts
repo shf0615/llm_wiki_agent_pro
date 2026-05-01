@@ -12,7 +12,7 @@
  */
 
 const API_BASE = '/api';
-const DEFAULT_TIMEOUT = 30000; // 30s
+const DEFAULT_TIMEOUT = 1800000; // 30min
 
 export class ApiError extends Error {
   constructor(

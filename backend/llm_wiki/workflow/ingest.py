@@ -83,14 +83,16 @@ Your task is to analyze a new source document and determine which wiki pages nee
 {existing_pages_summary}
 
 ## Instructions
-1. Read the source text carefully
-2. Identify entities, concepts, and synthesis opportunities
-3. For each affected page, specify:
+1. Read the source text carefully and THOROUGHLY
+2. Identify ALL entities, concepts, and synthesis opportunities — do NOT skip any
+3. Be exhaustive: every named entity, every key concept, every cross-cutting theme deserves its own page
+4. For each affected page, specify:
    - path: the file path relative to pages/ (e.g., "entities/Transformer.md")
    - operation: "create" (new page) or "update" (existing page)
    - reason: why this page needs to be created/updated
-4. Respect naming conventions defined in Schema
-5. For protected/locked pages, still suggest updates but they will go through pending review
+5. Respect naming conventions defined in Schema
+6. For protected/locked pages, still suggest updates but they will go through pending review
+7. If this is a partial source (part N/M), focus on content in THIS part but also note connections to other parts
 
 ## Output Format
 Return ONLY a JSON object in this exact format:
@@ -126,18 +128,20 @@ Reason: {reason}
 {existing_content}
 
 ## Instructions
-1. Generate complete markdown content with YAML frontmatter
-2. Frontmatter must include:
+1. Generate COMPREHENSIVE and DETAILED markdown content with YAML frontmatter
+2. Each page should be substantial (aim for 2000+ words when the source supports it)
+3. Frontmatter must include:
    - type: one of the page types defined in Schema
    - sources: list of source IDs that support this page
    - created: today's date (YYYY-MM-DD)
    - updated: today's date (YYYY-MM-DD)
    - tags: relevant tags
    - status: "normal"
-3. Use [[page-path|Display Name]] for internal links to other wiki pages
-4. Include a one-sentence summary in the Overview section
-5. Mark any contradictions with existing pages using ⚠️
-6. Content should be factual, well-structured, and concise
+4. Use [[page-path|Display Name]] for internal links to other wiki pages
+5. Include a one-sentence summary in the Overview section
+6. Structure content with clear headings, bullet points, and examples
+7. Mark any contradictions with existing pages using ⚠️
+8. Extract ALL relevant details from the source — do NOT summarize away important specifics
 
 ## Output Format
 Return ONLY the complete markdown file content (including frontmatter), nothing else.
@@ -302,34 +306,131 @@ class PlanStep(WorkflowStep):
             existing_pages_summary=existing_summary,
         )
 
-        messages = [
-            {"role": "user", "content": f"Source text:\n\n{combined_text[:15000]}"},
-        ]
+        # 分块处理大文档：每块最多 15000 字符，重叠 2000 字符保证上下文连贯
+        text_chunks = self._chunk_text(combined_text, chunk_size=15000, overlap=2000)
 
-        try:
-            response: LLMResponse = await self.llm_gateway.generate(
-                messages=messages,
-                system=system_prompt,
-                model=self.llm_gateway.budget_model,  # Plan 使用轻量模型
-                max_tokens=4096,
-                temperature=0.3,
-                operation_type="ingest",
-                wiki_id=context.wiki_id,
-                job_id=context.job_id,
-            )
-        except Exception as exc:
-            return StepResult(status="failed", error=f"LLM Plan call failed: {exc}")
+        all_affected_pages: list[dict] = []
+        chunk_errors: list[str] = []
 
-        # 解析 JSON
-        try:
-            affected_pages = self._parse_plan_response(response.content)
-        except PlanParseError as exc:
-            return StepResult(status="failed", error=str(exc))
+        for chunk_idx, chunk_text in enumerate(text_chunks):
+            messages = [
+                {"role": "user", "content": f"Source text (part {chunk_idx + 1}/{len(text_chunks)}):\n\n{chunk_text}"},
+            ]
+
+            try:
+                response: LLMResponse = await self.llm_gateway.generate(
+                    messages=messages,
+                    system=system_prompt,
+                    model=self.llm_gateway.default_model,  # Plan 使用主力模型，提升分析质量
+                    max_tokens=8192,  # 增大输出容量，支持更多页面识别
+                    temperature=0.3,
+                    operation_type="ingest",
+                    wiki_id=context.wiki_id,
+                    job_id=context.job_id,
+                )
+            except Exception as exc:
+                chunk_errors.append(f"Chunk {chunk_idx + 1} Plan failed: {exc}")
+                continue
+
+            # 解析 JSON
+            try:
+                chunk_pages = self._parse_plan_response(response.content)
+                all_affected_pages.extend(chunk_pages)
+            except PlanParseError as exc:
+                chunk_errors.append(f"Chunk {chunk_idx + 1} parse failed: {exc}")
+                continue
+
+        # 去重：相同 path 保留第一个
+        seen_paths: set[str] = set()
+        affected_pages: list[dict] = []
+        for p in all_affected_pages:
+            path = p.get("path", "")
+            if path and path not in seen_paths:
+                seen_paths.add(path)
+                affected_pages.append(p)
+
+        if not affected_pages and chunk_errors:
+            return StepResult(status="failed", error="; ".join(chunk_errors))
 
         return StepResult(
             status="done",
             result={"affected_pages": affected_pages},
         )
+
+    def _chunk_text(self, text: str, chunk_size: int = 15000, overlap: int = 2000) -> list[str]:
+        """将长文本分块，每块包含重叠区域保证上下文连贯.
+
+        如果文本长度 <= chunk_size，直接返回单块。
+        """
+        if len(text) <= chunk_size:
+            return [text]
+
+        chunks: list[str] = []
+        start = 0
+        while start < len(text):
+            end = min(start + chunk_size, len(text))
+            # 尽量在段落边界切割
+            if end < len(text):
+                # 向前找最近的换行符
+                newline_pos = text.rfind("\n", end - chunk_size // 10, end)
+                if newline_pos > start:
+                    end = newline_pos + 1
+
+            chunks.append(text[start:end])
+            start = end - overlap
+            if start >= end:
+                break
+
+        return chunks
+
+    def _extract_relevant_source(
+        self, source_text: str, page_path: str, reason: str, max_length: int = 25000
+    ) -> str:
+        """从完整 source 文本中提取与当前 page 最相关的片段.
+
+        简单启发式：如果文本较短直接返回；否则保留包含 page_path 关键词和 reason 关键词的段落。
+        实际生产环境可用向量检索或更精密的 relevance scoring。
+        """
+        if len(source_text) <= max_length:
+            return source_text
+
+        # 提取关键词：page_path 的文件名部分 + reason 中的名词
+        keywords: set[str] = set()
+        # 从 path 提取关键词
+        path_words = page_path.replace(".md", "").replace("/", " ").replace("_", " ").split()
+        for w in path_words:
+            if len(w) > 1:
+                keywords.add(w.lower())
+        # 从 reason 提取中文和英文词
+        import re
+        reason_words = re.findall(r"[a-zA-Z]+|[一-鿿]", reason)
+        for w in reason_words:
+            if len(w) > 1:
+                keywords.add(w.lower())
+
+        paragraphs = source_text.split("\n\n")
+        scored_paragraphs: list[tuple[int, str]] = []
+        for para in paragraphs:
+            para_lower = para.lower()
+            score = sum(1 for kw in keywords if kw in para_lower)
+            scored_paragraphs.append((score, para))
+
+        # 按得分降序，取前 N 段直到接近 max_length
+        scored_paragraphs.sort(key=lambda x: x[0], reverse=True)
+        result_parts: list[str] = []
+        current_len = 0
+        for score, para in scored_paragraphs:
+            if current_len + len(para) > max_length:
+                break
+            result_parts.append(para)
+            current_len += len(para) + 2
+
+        # 按原文顺序重组
+        result_text = "\n\n".join(result_parts)
+        # 如果结果太少， fallback 到前 max_length 字符
+        if len(result_text) < max_length // 4:
+            return source_text[:max_length]
+        return result_text
 
     def _build_existing_pages_summary(self, wiki_id: str, wiki_path: Path) -> str:
         """构建现有页面的摘要列表."""
@@ -440,7 +541,7 @@ class DraftStep(WorkflowStep):
         self.page_service = page_service
 
     async def execute(self, context: WorkflowContext) -> StepResult:
-        """为每个 affected page 生成 markdown 内容.
+        """为每个 affected page 并发生成 markdown 内容.
 
         输入 context.data:
           - affected_pages: list[dict]
@@ -453,18 +554,20 @@ class DraftStep(WorkflowStep):
         wiki_path = Path(context.wiki_path)
         affected_pages = context.data.get("affected_pages", [])
         combined_text = context.data.get("combined_text", "")
-        source_ids = context.data.get("source_ids", [])
 
         if not affected_pages:
             return StepResult(status="failed", error="No affected_pages from Plan step")
 
-        # 加载 Schema
+        # 加载 Schema（只需加载一次）
         schema_path = wiki_path / "schema.md"
         schema_rules = self.schema_loader.load(schema_path)
+        schema_rules_text = self._format_schema_rules(schema_rules)
 
-        drafts: list[dict] = []
+        # 限制并发数：同时最多 3 个 LLM 请求，避免触发 rate limit
+        semaphore = asyncio.Semaphore(3)
 
-        for page_info in affected_pages:
+        async def _draft_single_page(page_info: dict) -> dict:
+            """为单个 page 生成内容，失败时返回带 error 字段的字典."""
             page_path = page_info["path"]
             operation = page_info["operation"]
             reason = page_info["reason"]
@@ -478,46 +581,75 @@ class DraftStep(WorkflowStep):
                 except Exception:
                     existing_content = ""
 
-            # 构建 prompt
+            # 构建 prompt — 为当前 page 提取最相关的 source 片段
+            relevant_source = self._extract_relevant_source(combined_text, page_path, reason)
+
             system_prompt = DRAFT_SYSTEM_PROMPT_TEMPLATE.format(
-                schema_rules=self._format_schema_rules(schema_rules),
-                source_text=combined_text[:12000],  # 限制长度
+                schema_rules=schema_rules_text,
+                source_text=relevant_source[:20000],
                 page_path=page_path,
                 operation=operation.upper(),
                 reason=reason,
-                existing_content=existing_content[:8000] if existing_content else "(New page)",
+                existing_content=existing_content[:10000] if existing_content else "(New page)",
             )
 
             messages = [
-                {"role": "user", "content": f"Generate content for page: {page_path}"},
+                {"role": "user", "content": f"Generate comprehensive content for page: {page_path}"},
             ]
 
-            try:
-                response: LLMResponse = await self.llm_gateway.generate(
-                    messages=messages,
-                    system=system_prompt,
-                    model=self.llm_gateway.default_model,  # Draft 使用主力模型
-                    max_tokens=4096,
-                    temperature=0.5,
-                    operation_type="ingest",
-                    wiki_id=context.wiki_id,
-                    job_id=context.job_id,
-                )
-            except Exception as exc:
-                return StepResult(
-                    status="failed",
-                    error=f"LLM Draft call failed for {page_path}: {exc}",
-                )
+            async with semaphore:
+                try:
+                    response: LLMResponse = await self.llm_gateway.generate(
+                        messages=messages,
+                        system=system_prompt,
+                        model=self.llm_gateway.default_model,
+                        max_tokens=8192,
+                        temperature=0.5,
+                        operation_type="ingest",
+                        wiki_id=context.wiki_id,
+                        job_id=context.job_id,
+                    )
+                except Exception as exc:
+                    return {
+                        "page_path": page_path,
+                        "operation": operation,
+                        "content": "",
+                        "reason": reason,
+                        "_error": f"LLM Draft call failed: {exc}",
+                    }
 
-            # 解析 markdown 内容
             content = self._parse_draft_response(response.content)
-
-            drafts.append({
+            return {
                 "page_path": page_path,
                 "operation": operation,
                 "content": content,
                 "reason": reason,
-            })
+            }
+
+        # 并发执行所有页面的 draft 生成
+        tasks = [_draft_single_page(p) for p in affected_pages]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        drafts: list[dict] = []
+        errors: list[str] = []
+        for r in results:
+            if isinstance(r, Exception):
+                errors.append(f"Draft task failed: {r}")
+                continue
+            if "_error" in r:
+                errors.append(f"{r['page_path']}: {r['_error']}")
+            else:
+                drafts.append(r)
+
+        if not drafts:
+            return StepResult(status="failed", error="; ".join(errors))
+
+        # 部分成功：返回 drafts，但附带错误信息
+        if errors:
+            return StepResult(
+                status="done",
+                result={"drafts": drafts, "partial_errors": errors},
+            )
 
         return StepResult(status="done", result={"drafts": drafts})
 
@@ -552,6 +684,49 @@ class DraftStep(WorkflowStep):
                 text = text[:-3].strip()
 
         return text
+
+    def _extract_relevant_source(
+        self, source_text: str, page_path: str, reason: str, max_length: int = 25000
+    ) -> str:
+        """从完整 source 文本中提取与当前 page 最相关的片段.
+
+        简单启发式：如果文本较短直接返回；否则保留包含 page_path 关键词和 reason 关键词的段落。
+        """
+        if len(source_text) <= max_length:
+            return source_text
+
+        import re
+
+        keywords: set[str] = set()
+        path_words = page_path.replace(".md", "").replace("/", " ").replace("_", " ").split()
+        for w in path_words:
+            if len(w) > 1:
+                keywords.add(w.lower())
+        reason_words = re.findall(r"[a-zA-Z]+|[一-鿿]", reason)
+        for w in reason_words:
+            if len(w) > 1:
+                keywords.add(w.lower())
+
+        paragraphs = source_text.split("\n\n")
+        scored_paragraphs: list[tuple[int, str]] = []
+        for para in paragraphs:
+            para_lower = para.lower()
+            score = sum(1 for kw in keywords if kw in para_lower)
+            scored_paragraphs.append((score, para))
+
+        scored_paragraphs.sort(key=lambda x: x[0], reverse=True)
+        result_parts: list[str] = []
+        current_len = 0
+        for score, para in scored_paragraphs:
+            if current_len + len(para) > max_length:
+                break
+            result_parts.append(para)
+            current_len += len(para) + 2
+
+        result_text = "\n\n".join(result_parts)
+        if len(result_text) < max_length // 4:
+            return source_text[:max_length]
+        return result_text
 
 
 class CommitPendingStep(WorkflowStep):
@@ -734,6 +909,7 @@ class IngestWorkflow:
         wiki_id: str,
         source_ids: list[str],
         engine: WorkflowEngine,
+        background: bool = False,
     ) -> JobResult:
         """执行完整 Ingest 工作流.
 
@@ -741,6 +917,7 @@ class IngestWorkflow:
             wiki_id: wiki slug
             source_ids: 要 Ingest 的 source ID 列表
             engine: WorkflowEngine 实例
+            background: 为 True 时在后台异步执行，立即返回 planning 状态的 JobResult
 
         Returns:
             JobResult
@@ -784,6 +961,7 @@ class IngestWorkflow:
                     "wiki_path": str(wiki_paths.base_path),
                 },
                 wiki_path=wiki_paths.base_path,
+                background=background,
             )
 
         return result
@@ -812,7 +990,7 @@ class IngestWorkflow:
         pending_changes: list[dict] = []
         if checkpoint.step_results:
             for sr in checkpoint.step_results:
-                result = sr.get("result", {})
+                result = sr.get("result") or {}
                 if "pending_changes" in result:
                     pending_changes = result["pending_changes"]
                 elif "affected_pages" in result:

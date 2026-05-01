@@ -73,7 +73,7 @@ class _OpenAIAdapter:
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             },
-            timeout=httpx.Timeout(60.0, connect=10.0),
+            timeout=httpx.Timeout(1800.0, connect=10.0),
         )
 
     def _build_messages(
@@ -227,7 +227,10 @@ class LLMGateway:
                 "anthropic SDK is required. Install: pip install anthropic>=0.30"
             )
 
-        client_kwargs: dict[str, Any] = {"api_key": api_key}
+        client_kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "timeout": httpx.Timeout(1800.0, connect=10.0),
+        }
         if base_url:
             client_kwargs["base_url"] = base_url
 

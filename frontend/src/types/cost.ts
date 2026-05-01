@@ -5,8 +5,19 @@ export interface CostSummary {
   total_tokens_output: number;
   budget_limit?: number;
   budget_usage_percent: number;
-  by_wiki: Array<{ wiki_id: string; wiki_name: string; cost_usd: number }>;
-  by_operation: Array<{ operation_type: string; cost_usd: number }>;
+  by_wiki: Array<{
+    wiki_id: string;
+    wiki_name?: string;
+    cost_usd: number;
+    tokens_input: number;
+    tokens_output: number;
+  }>;
+  by_operation: Array<{
+    operation_type: string;
+    cost_usd: number;
+    tokens_input: number;
+    tokens_output: number;
+  }>;
 }
 
 export interface BudgetConfig {

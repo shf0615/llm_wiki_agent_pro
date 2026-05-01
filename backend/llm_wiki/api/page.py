@@ -20,7 +20,7 @@ from llm_wiki.page_service import (
     PageService,
 )
 
-router = APIRouter(prefix="/wikis", tags=["pages"])
+router = APIRouter(prefix="/api/wikis", tags=["pages"])
 
 
 # ---------------------------------------------------------------------------
@@ -85,19 +85,29 @@ class SearchResponse(BaseModel):
 # Dependency injection helper
 # ---------------------------------------------------------------------------
 
+_global_index_service: IndexService | None = None
 
-_index_services: dict[str, IndexService] = {}
+
+def set_index_service(index_service: IndexService) -> None:
+    """设置全局 IndexService 实例（由 main.py 在启动时注入）."""
+    global _global_index_service
+    _global_index_service = index_service
 
 
 def get_page_service() -> PageService:
-    """获取 PageService 实例（IndexService 按数据目录缓存）."""
+    """获取 PageService 实例（使用全局 IndexService，未设置则回退到本地构建）."""
     data_dir = os.environ.get(
         "LLM_WIKI_DATA_DIR", os.path.expanduser("~/.llm-wiki/data")
     )
-    if data_dir not in _index_services:
-        _index_services[data_dir] = IndexService()
     wiki_fs = WikiFS(data_dir)
-    return PageService(wiki_fs, _index_services[data_dir])
+    if _global_index_service is not None:
+        return PageService(wiki_fs, _global_index_service)
+
+    # 回退：本地构建（开发测试等场景）
+    index_service = IndexService()
+    for wiki in wiki_fs.list_wikis():
+        index_service.build_from_wiki(wiki.base_path, wiki.slug)
+    return PageService(wiki_fs, index_service)
 
 
 # ---------------------------------------------------------------------------

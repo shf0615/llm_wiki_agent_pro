@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { PageInfo, PageDetail } from '@/types';
+import type { PageInfo, PageDetail, SearchHit } from '@/types';
 
 export interface PageListResponse {
   total: number;
@@ -34,6 +34,11 @@ export interface LockPageResponse {
   updated_at: string;
 }
 
+export interface SearchParams {
+  q: string;
+  top_k?: number;
+}
+
 export const pageApi = {
   listPages(wikiId: string, params: PageListParams = {}): Promise<PageListResponse> {
     const searchParams = new URLSearchParams();
@@ -43,6 +48,13 @@ export const pageApi = {
     if (params.page_size) searchParams.set('page_size', String(params.page_size));
     const query = searchParams.toString();
     return apiClient.get<PageListResponse>(`/wikis/${wikiId}/pages${query ? `?${query}` : ''}`);
+  },
+
+  searchPages(wikiId: string, params: SearchParams): Promise<SearchHit[]> {
+    const searchParams = new URLSearchParams();
+    searchParams.set('q', params.q);
+    if (params.top_k) searchParams.set('top_k', String(params.top_k));
+    return apiClient.get<SearchHit[]>(`/wikis/${wikiId}/pages/search?${searchParams.toString()}`);
   },
 
   getPage(wikiId: string, pagePath: string): Promise<PageDetail> {

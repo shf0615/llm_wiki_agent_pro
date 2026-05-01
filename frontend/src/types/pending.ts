@@ -5,7 +5,7 @@ export interface PendingChange {
   diff_content: string;
   reason: string;
   source_ref: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'edited';
   created_at: string;
 }
 

@@ -70,10 +70,10 @@ export default function PendingReviewPage() {
     setError(null);
     try {
       const statusParam = filter === 'all' ? '' : `?status=${filter}`;
-      const data = await apiClient.get<PendingChange[]>(
+      const data = await apiClient.get<{ items: PendingChange[] }>(
         `/wikis/${currentWiki.id}/pending${statusParam}`
       );
-      setChanges(data);
+      setChanges(data.items);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load pending changes';
       setError(message);

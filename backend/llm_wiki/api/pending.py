@@ -20,7 +20,7 @@ from llm_wiki.pending_service import (
     PendingService,
 )
 
-router = APIRouter(prefix="/wikis", tags=["pending"])
+router = APIRouter(prefix="/api/wikis", tags=["pending"])
 
 
 # ---------------------------------------------------------------------------

@@ -94,6 +94,7 @@ class QueryWorkflow:
         wiki_id: str,
         question: str,
         stream: bool = False,
+        history: list[dict] | None = None,
     ) -> QueryResult | AsyncIterator[str]:
         """执行 Query，返回回答或流式输出迭代器.
 
@@ -101,6 +102,7 @@ class QueryWorkflow:
             wiki_id: wiki slug
             question: 用户问题
             stream: 是否流式输出
+            history: 对话历史 [{"role": "user"|"assistant", "content": str}, ...]
 
         Returns:
             QueryResult（非流式）或 AsyncIterator[str]（流式）
@@ -109,13 +111,12 @@ class QueryWorkflow:
         retrieve_result = self._retrieve(wiki_id, question)
 
         if retrieve_result.empty:
-            # 空 wiki 或无任何相关内容
+            # wiki 页面和 source 均无任何相关内容
             empty_result = QueryResult(
                 answer=(
-                    "当前 wiki 为空/无相关内容。\n\n"
-                    "您可以：\n"
-                    "1. 先 Ingest 一些来源到 wiki\n"
-                    "2. 或尝试检索原始 source（功能待实现）"
+                    "当前 wiki 为空，且没有找到相关的原始 source。\n\n"
+                    "建议先上传并 Ingest 一些来源到 wiki，"
+                    "这样我就能基于这些内容回答您的问题了。"
                 ),
                 citations=[],
                 source_pages=[],
@@ -135,6 +136,8 @@ class QueryWorkflow:
                 question=question,
                 source_pages=retrieve_result.source_pages,
                 schema_rules=schema_rules,
+                from_sources=retrieve_result.from_sources,
+                history=history,
             )
 
         return await self._synthesize(
@@ -142,6 +145,8 @@ class QueryWorkflow:
             question=question,
             source_pages=retrieve_result.source_pages,
             schema_rules=schema_rules,
+            from_sources=retrieve_result.from_sources,
+            history=history,
         )
 
     async def archive_answer(
@@ -219,50 +224,130 @@ class QueryWorkflow:
 
         empty: bool
         source_pages: list[PageDetail] = field(default_factory=list)
+        from_sources: bool = False  # 标记结果是否来自 source 回退检索
 
     def _retrieve(self, wiki_id: str, question: str) -> _RetrieveResult:
-        """内存索引检索相关页面.
+        """内存索引检索相关页面，wiki 页面为空时回退到 source 检索.
 
         1. 调用 MemoryIndex.search(query, top_k=10) 获取相关页面
         2. 读取相关页面的完整内容
-        3. 如果结果为空，返回 empty=True
+        3. 如果 wiki 页面结果为空，回退到 source 提取文本检索
         """
         search_results = self.memory_index.search(question, top_k=10)
 
-        if not search_results:
-            return self._RetrieveResult(empty=True)
+        if search_results:
+            wiki_paths = self.wiki_fs.get_wiki(wiki_id)
+            pages_dir = wiki_paths.pages_dir
+
+            source_pages: list[PageDetail] = []
+            for result in search_results:
+                page_path = result.page_path
+                full_path = pages_dir / page_path
+                if not full_path.exists():
+                    continue
+
+                try:
+                    content = full_path.read_text(encoding="utf-8")
+                except Exception:
+                    continue
+
+                info = self.memory_index.get_page_info(page_path)
+                title = info.title if info else result.title
+                page_type = info.page_type if info else "normal"
+
+                source_pages.append(PageDetail(
+                    page_path=page_path,
+                    title=title,
+                    content=content,
+                    page_type=page_type,
+                ))
+
+            if source_pages:
+                return self._RetrieveResult(empty=False, source_pages=source_pages)
+
+        # 回退：从 source 提取文本中检索
+        source_pages = self._retrieve_from_sources(wiki_id, question)
+        if source_pages:
+            return self._RetrieveResult(empty=False, source_pages=source_pages, from_sources=True)
+
+        return self._RetrieveResult(empty=True)
+
+    def _retrieve_from_sources(self, wiki_id: str, question: str) -> list[PageDetail]:
+        """从 source 提取文本中检索相关内容.
+
+        策略：
+        1. 读取 .wiki-meta/extracted/*.txt
+        2. 对 question 做简单关键词分词匹配
+        3. 提取匹配片段（关键词前后各 200 字符）
+        4. 按匹配分数排序，返回 top-3
+        """
+        import re
 
         wiki_paths = self.wiki_fs.get_wiki(wiki_id)
-        pages_dir = wiki_paths.pages_dir
+        extracted_dir = wiki_paths.meta_dir / "extracted"
 
-        source_pages: list[PageDetail] = []
-        for result in search_results:
-            page_path = result.page_path
-            # 读取完整页面内容
-            full_path = pages_dir / page_path
-            if not full_path.exists():
-                continue
+        if not extracted_dir.exists():
+            return []
 
+        # 分词：提取 >=2 字符的词
+        keywords = [w.lower() for w in re.findall(r"\w+", question) if len(w) > 1]
+        if not keywords:
+            return []
+
+        results: list[dict] = []
+        for txt_file in extracted_dir.glob("*.txt"):
             try:
-                content = full_path.read_text(encoding="utf-8")
+                content = txt_file.read_text(encoding="utf-8")
             except Exception:
                 continue
 
-            info = self.memory_index.get_page_info(page_path)
-            title = info.title if info else result.title
-            page_type = info.page_type if info else "normal"
+            content_lower = content.lower()
+            score = sum(1 for kw in keywords if kw in content_lower)
+            if score == 0:
+                continue
 
+            # 提取匹配片段
+            snippets: list[str] = []
+            for kw in keywords:
+                idx = content_lower.find(kw)
+                if idx >= 0:
+                    start = max(0, idx - 200)
+                    end = min(len(content), idx + len(kw) + 200)
+                    snippets.append(content[start:end])
+
+            # 去重（前 50 字符作为 key）
+            seen: set[str] = set()
+            unique_snippets: list[str] = []
+            for s in snippets:
+                key = s[:50]
+                if key not in seen:
+                    seen.add(key)
+                    unique_snippets.append(s)
+
+            source_id = txt_file.stem
+            results.append({
+                "source_id": source_id,
+                "score": score,
+                "snippets": unique_snippets[:3],
+            })
+
+        if not results:
+            return []
+
+        # 按分数排序，取 top-3
+        results.sort(key=lambda x: x["score"], reverse=True)
+
+        source_pages: list[PageDetail] = []
+        for r in results[:3]:
+            combined = "\n...\n".join(r["snippets"])
             source_pages.append(PageDetail(
-                page_path=page_path,
-                title=title,
-                content=content,
-                page_type=page_type,
+                page_path=f"sources/{r['source_id']}",
+                title=f"Source: {r['source_id']}",
+                content=combined,
+                page_type="source",
             ))
 
-        if not source_pages:
-            return self._RetrieveResult(empty=True)
-
-        return self._RetrieveResult(empty=False, source_pages=source_pages)
+        return source_pages
 
     # ------------------------------------------------------------------ #
     #  Phase 2: Synthesize
@@ -282,6 +367,7 @@ class QueryWorkflow:
         schema_rules: SchemaRules,
         source_pages: list[PageDetail],
         question: str,
+        from_sources: bool = False,
     ) -> str:
         """构建 system prompt."""
         # 构建相关页面内容块
@@ -294,6 +380,22 @@ class QueryWorkflow:
                 f"类型: {page.page_type}\n"
                 f"---\n"
                 f"{page.content}\n"
+            )
+
+        if from_sources:
+            return (
+                f"你是 {wiki_id} 的知识库助手。\n\n"
+                f"注意：当前 wiki 中还没有构建好的知识页面，"
+                f"以下内容是直接从原始 source 文档中提取的相关片段。"
+                f"请基于这些原始内容回答问题，并在回答开头明确标注"
+                f"「以下回答基于原始 source 文档」。\n\n"
+                f"相关 source 片段：\n"
+                f"{'\n'.join(page_contents)}\n\n"
+                f"用户问题：{question}\n\n"
+                f"要求：\n"
+                f"1. 基于 source 片段综合回答，不要简单复制\n"
+                f"2. 引用具体的 source 标识作为来源\n"
+                f"3. 如果内容不完整，请诚实说明"
             )
 
         return (
@@ -315,6 +417,8 @@ class QueryWorkflow:
         question: str,
         source_pages: list[PageDetail],
         schema_rules: SchemaRules,
+        from_sources: bool = False,
+        history: list[dict] | None = None,
     ) -> QueryResult:
         """非流式综合回答."""
         system_prompt = self._build_system_prompt(
@@ -322,9 +426,14 @@ class QueryWorkflow:
             schema_rules=schema_rules,
             source_pages=source_pages,
             question=question,
+            from_sources=from_sources,
         )
 
-        messages = [{"role": "user", "content": question}]
+        messages: list[dict] = []
+        if history:
+            for msg in history:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+        messages.append({"role": "user", "content": question})
 
         response = await self.llm_gateway.generate(
             messages=messages,
@@ -351,6 +460,8 @@ class QueryWorkflow:
         question: str,
         source_pages: list[PageDetail],
         schema_rules: SchemaRules,
+        from_sources: bool = False,
+        history: list[dict] | None = None,
     ) -> AsyncIterator[str]:
         """流式综合回答.
 
@@ -362,9 +473,14 @@ class QueryWorkflow:
             schema_rules=schema_rules,
             source_pages=source_pages,
             question=question,
+            from_sources=from_sources,
         )
 
-        messages = [{"role": "user", "content": question}]
+        messages: list[dict] = []
+        if history:
+            for msg in history:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+        messages.append({"role": "user", "content": question})
 
         stream_iter = await self.llm_gateway.generate(
             messages=messages,
@@ -559,47 +675,92 @@ class QueryRetrieveStep(WorkflowStep):
 
     async def execute(self, context) -> StepResult:
         """执行检索步骤."""
+        import re
+
         wiki_id = context.wiki_id
         question = context.data.get("question", "")
 
         search_results = self.memory_index.search(question, top_k=10)
 
-        if not search_results:
-            return StepResult(
-                status="done",
-                result={
-                    "empty": True,
-                    "source_pages": [],
-                    "message": "当前 wiki 为空/无相关内容",
-                },
-            )
+        source_pages: list[dict] = []
+        from_sources = False
 
-        wiki_paths = self.wiki_fs.get_wiki(wiki_id)
-        pages_dir = wiki_paths.pages_dir
+        if search_results:
+            wiki_paths = self.wiki_fs.get_wiki(wiki_id)
+            pages_dir = wiki_paths.pages_dir
 
-        source_pages = []
-        for result in search_results:
-            full_path = pages_dir / result.page_path
-            if not full_path.exists():
-                continue
-            try:
-                content = full_path.read_text(encoding="utf-8")
-            except Exception:
-                continue
+            for result in search_results:
+                full_path = pages_dir / result.page_path
+                if not full_path.exists():
+                    continue
+                try:
+                    content = full_path.read_text(encoding="utf-8")
+                except Exception:
+                    continue
 
-            info = self.memory_index.get_page_info(result.page_path)
-            source_pages.append({
-                "page_path": result.page_path,
-                "title": info.title if info else result.title,
-                "content": content,
-                "page_type": info.page_type if info else "normal",
-            })
+                info = self.memory_index.get_page_info(result.page_path)
+                source_pages.append({
+                    "page_path": result.page_path,
+                    "title": info.title if info else result.title,
+                    "content": content,
+                    "page_type": info.page_type if info else "normal",
+                })
+
+        # wiki 页面为空时回退到 source 检索
+        if not source_pages:
+            wiki_paths = self.wiki_fs.get_wiki(wiki_id)
+            extracted_dir = wiki_paths.meta_dir / "extracted"
+            if extracted_dir.exists():
+                keywords = [w.lower() for w in re.findall(r"\w+", question) if len(w) > 1]
+                if keywords:
+                    results: list[dict] = []
+                    for txt_file in extracted_dir.glob("*.txt"):
+                        try:
+                            content = txt_file.read_text(encoding="utf-8")
+                        except Exception:
+                            continue
+                        content_lower = content.lower()
+                        score = sum(1 for kw in keywords if kw in content_lower)
+                        if score == 0:
+                            continue
+                        snippets: list[str] = []
+                        for kw in keywords:
+                            idx = content_lower.find(kw)
+                            if idx >= 0:
+                                start = max(0, idx - 200)
+                                end = min(len(content), idx + len(kw) + 200)
+                                snippets.append(content[start:end])
+                        seen: set[str] = set()
+                        unique_snippets: list[str] = []
+                        for s in snippets:
+                            key = s[:50]
+                            if key not in seen:
+                                seen.add(key)
+                                unique_snippets.append(s)
+                        source_id = txt_file.stem
+                        results.append({
+                            "source_id": source_id,
+                            "score": score,
+                            "snippets": unique_snippets[:3],
+                        })
+                    if results:
+                        results.sort(key=lambda x: x["score"], reverse=True)
+                        for r in results[:3]:
+                            combined = "\n...\n".join(r["snippets"])
+                            source_pages.append({
+                                "page_path": f"sources/{r['source_id']}",
+                                "title": f"Source: {r['source_id']}",
+                                "content": combined,
+                                "page_type": "source",
+                            })
+                        from_sources = True
 
         return StepResult(
             status="done",
             result={
                 "empty": len(source_pages) == 0,
                 "source_pages": source_pages,
+                "from_sources": from_sources,
             },
         )
 
@@ -625,16 +786,16 @@ class QuerySynthesizeStep(WorkflowStep):
         wiki_id = context.wiki_id
         question = context.data.get("question", "")
         source_pages_data = context.data.get("source_pages", [])
+        from_sources = context.data.get("from_sources", False)
 
         if context.data.get("empty"):
             return StepResult(
                 status="done",
                 result={
                     "answer": (
-                        "当前 wiki 为空/无相关内容。\n\n"
-                        "您可以：\n"
-                        "1. 先 Ingest 一些来源到 wiki\n"
-                        "2. 或尝试检索原始 source（功能待实现）"
+                        "当前 wiki 为空，且没有找到相关的原始 source。\n\n"
+                        "建议先上传并 Ingest 一些来源到 wiki，"
+                        "这样我就能基于这些内容回答您的问题了。"
                     ),
                     "citations": [],
                 },
@@ -659,18 +820,34 @@ class QuerySynthesizeStep(WorkflowStep):
                 f"{page['content']}\n"
             )
 
-        system_prompt = (
-            f"你是 {wiki_id} 的知识库助手。基于以下 wiki 页面内容回答问题。\n\n"
-            f"Schema:\n"
-            f"{schema_rules.query_prompt or schema_rules.ingest_prompt}\n\n"
-            f"相关页面：\n"
-            f"{'\n'.join(page_contents)}\n\n"
-            f"用户问题：{question}\n\n"
-            f"要求：\n"
-            f"1. 基于 wiki 页面内容综合回答，不要简单复制\n"
-            f"2. 引用具体的 wiki 页面路径作为来源\n"
-            f"3. 如果页面内容有矛盾，指出并分析"
-        )
+        if from_sources:
+            system_prompt = (
+                f"你是 {wiki_id} 的知识库助手。\n\n"
+                f"注意：当前 wiki 中还没有构建好的知识页面，"
+                f"以下内容是直接从原始 source 文档中提取的相关片段。"
+                f"请基于这些原始内容回答问题，并在回答开头明确标注"
+                f"「以下回答基于原始 source 文档」。\n\n"
+                f"相关 source 片段：\n"
+                f"{'\n'.join(page_contents)}\n\n"
+                f"用户问题：{question}\n\n"
+                f"要求：\n"
+                f"1. 基于 source 片段综合回答，不要简单复制\n"
+                f"2. 引用具体的 source 标识作为来源\n"
+                f"3. 如果内容不完整，请诚实说明"
+            )
+        else:
+            system_prompt = (
+                f"你是 {wiki_id} 的知识库助手。基于以下 wiki 页面内容回答问题。\n\n"
+                f"Schema:\n"
+                f"{schema_rules.query_prompt or schema_rules.ingest_prompt}\n\n"
+                f"相关页面：\n"
+                f"{'\n'.join(page_contents)}\n\n"
+                f"用户问题：{question}\n\n"
+                f"要求：\n"
+                f"1. 基于 wiki 页面内容综合回答，不要简单复制\n"
+                f"2. 引用具体的 wiki 页面路径作为来源\n"
+                f"3. 如果页面内容有矛盾，指出并分析"
+            )
 
         messages = [{"role": "user", "content": question}]
 

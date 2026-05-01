@@ -79,7 +79,7 @@ export const AlertStatus: React.FC<AlertStatusProps> = ({ budget }) => {
           {/* Threshold markers */}
           <div
             className="absolute top-0 bottom-0 w-0.5 bg-yellow-400 z-10"
-            style={{ left: `${Math.min((budget?.alert_threshold ?? 80), 100)}%` }}
+            style={{ left: `${Math.min((budget?.alert_threshold ?? 0.8) * 100, 100)}%` }}
             title="Warning threshold"
           />
           <div
@@ -99,7 +99,7 @@ export const AlertStatus: React.FC<AlertStatusProps> = ({ budget }) => {
         <div className="flex justify-between text-xs text-gray-400">
           <span>0%</span>
           <span className="text-yellow-500">
-            Warning {budget?.alert_threshold ?? 80}%
+            Warning {Math.round((budget?.alert_threshold ?? 0.8) * 100)}%
           </span>
           <span className="text-red-500">100%</span>
           <span>120%</span>

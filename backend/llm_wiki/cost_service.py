@@ -187,22 +187,38 @@ class CostService:
 
         # Aggregate by wiki
         wiki_costs: dict[str, float] = defaultdict(float)
+        wiki_tokens: dict[str, dict[str, int]] = defaultdict(lambda: {"input": 0, "output": 0})
         for r in records:
             if r.wiki_id:
                 wiki_costs[r.wiki_id] += r.cost_usd
+                wiki_tokens[r.wiki_id]["input"] += r.tokens_input
+                wiki_tokens[r.wiki_id]["output"] += r.tokens_output
 
         by_wiki = [
-            {"wiki_id": wid, "cost_usd": round(cost, 6)}
+            {
+                "wiki_id": wid,
+                "cost_usd": round(cost, 6),
+                "tokens_input": wiki_tokens[wid]["input"],
+                "tokens_output": wiki_tokens[wid]["output"],
+            }
             for wid, cost in sorted(wiki_costs.items(), key=lambda x: x[1], reverse=True)
         ]
 
         # Aggregate by operation type
         op_costs: dict[str, float] = defaultdict(float)
+        op_tokens: dict[str, dict[str, int]] = defaultdict(lambda: {"input": 0, "output": 0})
         for r in records:
             op_costs[r.operation_type] += r.cost_usd
+            op_tokens[r.operation_type]["input"] += r.tokens_input
+            op_tokens[r.operation_type]["output"] += r.tokens_output
 
         by_operation = [
-            {"operation_type": op, "cost_usd": round(cost, 6)}
+            {
+                "operation_type": op,
+                "cost_usd": round(cost, 6),
+                "tokens_input": op_tokens[op]["input"],
+                "tokens_output": op_tokens[op]["output"],
+            }
             for op, cost in sorted(op_costs.items(), key=lambda x: x[1], reverse=True)
         ]
 

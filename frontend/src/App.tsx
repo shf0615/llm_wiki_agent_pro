@@ -1,24 +1,37 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { AppRoutes } from './router'
-import { ToastContainer, subscribeToasts, type ToastItem } from '@/components/Toast'
+import { ToastContainer, subscribeToasts, removeToast, type ToastItem } from '@/components/Toast'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { SearchBox } from '@/components/SearchBox/SearchBox'
 import { useWikiStore } from '@/stores/wikiStore'
+import { useChatStore } from '@/stores/chatStore'
 import { ChatPanelPage } from '@/pages/ChatPanel'
 import './App.css'
 
 function App() {
   const location = useLocation()
   const { currentWiki } = useWikiStore()
+  const { currentWikiId, setCurrentWikiId } = useChatStore()
   const [toasts, setToasts] = useState<ToastItem[]>([])
 
-  useState(() => {
+  // Sync wiki selection from wikiStore to chatStore
+  useEffect(() => {
+    if (currentWiki && currentWiki.id !== currentWikiId) {
+      setCurrentWikiId(currentWiki.id)
+    }
+    if (!currentWiki && currentWikiId) {
+      setCurrentWikiId(null)
+    }
+  }, [currentWiki, currentWikiId, setCurrentWikiId])
+
+  useEffect(() => {
     const unsubscribe = subscribeToasts(setToasts)
     return () => unsubscribe()
-  })
+  }, [])
 
   const handleRemoveToast = useCallback((id: string) => {
+    removeToast(id)
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 

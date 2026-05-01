@@ -57,6 +57,7 @@ export default function ChatPanelPage() {
     isStreaming,
     isLoading,
     error,
+    useMemory,
     appendMessage,
     updateLastMessage,
     finalizeLastMessage,
@@ -65,10 +66,11 @@ export default function ChatPanelPage() {
     setStreaming,
     setLoading,
     setError,
+    setUseMemory,
     loadHistory,
   } = useChatStore();
 
-  const { wikis, currentWiki, setCurrentWiki, switchWiki } = useWikiStore();
+  const { wikis, currentWiki, setWikis, setCurrentWiki, switchWiki } = useWikiStore();
 
   const [connectionState, setConnectionState] = useState(wsClient.state);
   const [archiveMessage, setArchiveMessage] = useState<ChatMessage | null>(null);
@@ -163,7 +165,7 @@ export default function ChatPanelPage() {
   const fetchHistory = useCallback(async () => {
     if (!currentWikiId) return;
     try {
-      const history = await apiClient.get<ChatMessage[]>(`/api/wikis/${currentWikiId}/chat/history`);
+      const history = await apiClient.get<ChatMessage[]>(`/wikis/${currentWikiId}/chat/history`);
       if (history && history.length > 0) {
         loadHistory(history);
       }
@@ -172,31 +174,47 @@ export default function ChatPanelPage() {
     }
   }, [currentWikiId, loadHistory]);
 
-  // Fetch wiki list on mount
+  // Fetch wiki list once on mount and restore selection from localStorage
+  const hasFetchedRef = useRef(false);
   useEffect(() => {
+    if (hasFetchedRef.current) return;
+    hasFetchedRef.current = true;
+
     const fetchWikis = async () => {
       try {
-        const wikiList = await apiClient.get<{ items: Array<{ id: string; name: string; slug: string }> }>('/api/wikis');
-        if (wikiList?.items?.length > 0 && !currentWiki) {
-          const firstWiki = wikiList.items[0];
-          setCurrentWiki({
-            id: firstWiki.id,
-            name: firstWiki.name,
-            slug: firstWiki.slug,
-            base_path: '',
-            page_count: 0,
-            source_count: 0,
-            last_activity: '',
-            created_at: '',
-          });
-          setCurrentWikiId(firstWiki.id);
+        const items = await apiClient.get<Array<{ id: string; name: string; slug: string; base_path: string; page_count: number; source_count: number; last_activity: string; created_at: string }>>('/wikis');
+
+        if (!items || items.length === 0) {
+          setWikis([]);
+          return;
+        }
+
+        // Sync fetched wikis into store (deduplicated)
+        setWikis(items);
+
+        // Read currentWiki from store at fetch time (not from closure)
+        const persistedWiki = useWikiStore.getState().currentWiki;
+        if (persistedWiki) {
+          const match = items.find((w) => w.id === persistedWiki.id);
+          if (match) {
+            setCurrentWiki(match);
+            setCurrentWikiId(match.id);
+          } else {
+            const first = items[0];
+            setCurrentWiki(first);
+            setCurrentWikiId(first.id);
+          }
+        } else {
+          const first = items[0];
+          setCurrentWiki(first);
+          setCurrentWikiId(first.id);
         }
       } catch {
         // Wikis may not exist yet
       }
     };
     fetchWikis();
-  }, [currentWiki, setCurrentWiki, setCurrentWikiId]);
+  }, [setCurrentWiki, setCurrentWikiId, setWikis]);
 
   // Parse slash commands
   const parseCommand = useCallback(
@@ -260,6 +278,12 @@ export default function ChatPanelPage() {
           wiki_id: currentWikiId,
           timestamp: new Date().toISOString(),
         });
+        appendMessage({
+          role: 'assistant',
+          content: '',
+          wiki_id: currentWikiId,
+          timestamp: new Date().toISOString(),
+        });
         setLoading(true);
         return;
       }
@@ -275,6 +299,12 @@ export default function ChatPanelPage() {
         appendMessage({
           role: 'user',
           content,
+          wiki_id: currentWikiId,
+          timestamp: new Date().toISOString(),
+        });
+        appendMessage({
+          role: 'assistant',
+          content: '',
           wiki_id: currentWikiId,
           timestamp: new Date().toISOString(),
         });
@@ -307,6 +337,7 @@ export default function ChatPanelPage() {
         type: 'message',
         content,
         wiki_id: currentWikiId,
+        use_memory: useMemory,
       });
 
       if (!sent) {
@@ -366,7 +397,7 @@ export default function ChatPanelPage() {
       switchWiki(wikiId);
       setCurrentWikiId(wikiId);
       apiClient
-        .get<ChatMessage[]>(`/api/wikis/${wikiId}/chat/history`)
+        .get<ChatMessage[]>(`/wikis/${wikiId}/chat/history`)
         .then((history) => {
           if (history && history.length > 0) {
             loadHistory(history);
@@ -449,6 +480,25 @@ export default function ChatPanelPage() {
               Processing: {pendingIntent}...
             </span>
           )}
+          {/* Memory Toggle */}
+          <button
+            onClick={() => setUseMemory(!useMemory)}
+            className={`inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-full transition-colors ${
+              useMemory
+                ? 'text-purple-600 bg-purple-50 hover:bg-purple-100'
+                : 'text-gray-500 bg-gray-100 hover:bg-gray-200'
+            }`}
+            title={useMemory ? 'Memory: ON — AI remembers conversation context' : 'Memory: OFF — One-shot query mode'}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              {useMemory ? (
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+              ) : (
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+              )}
+            </svg>
+            {useMemory ? 'Memory' : 'Query'}
+          </button>
         </div>
         <WikiSelector
           wikis={wikis}

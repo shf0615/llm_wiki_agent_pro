@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from llm_wiki.wiki_service import (
@@ -20,7 +23,7 @@ from llm_wiki.wiki_service import (
     WikiService,
 )
 
-router = APIRouter(prefix="/wikis", tags=["wikis"])
+router = APIRouter(prefix="/api/wikis", tags=["wikis"])
 
 
 # ---------------------------------------------------------------------------
@@ -252,4 +255,62 @@ async def health_check() -> HealthResponse:
         index_ready=health["index_ready"],
         version=health["version"],
         disk_free_gb=health["disk_free_gb"],
+    )
+
+
+@router.get("/{wiki_id}", response_model=WikiResponse)
+async def get_wiki(wiki_id: str) -> WikiResponse:
+    """获取单个 Wiki 信息.
+
+    Raises:
+        HTTPException 404: Wiki 不存在.
+    """
+    service = get_wiki_service()
+    try:
+        info = service.get_wiki(wiki_id)
+    except WikiNotFoundServiceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return WikiResponse(
+        id=info.id,
+        name=info.name,
+        slug=info.slug,
+        base_path=info.base_path,
+        page_count=info.page_count,
+        source_count=info.source_count,
+        last_activity=info.last_activity.isoformat() if info.last_activity else None,
+        created_at=info.created_at.isoformat(),
+    )
+
+
+@router.get("/{wiki_id}/export")
+async def export_wiki(wiki_id: str) -> StreamingResponse:
+    """导出 Wiki 为 ZIP 文件.
+
+    将整个 wiki 目录（含 pages、sources、attachments、.wiki-meta）打包为 ZIP.
+
+    Raises:
+        HTTPException 404: Wiki 不存在.
+    """
+    service = get_wiki_service()
+
+    try:
+        info = service.get_wiki(wiki_id)
+    except WikiNotFoundServiceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    wiki_path = Path(info.base_path)
+    buf = io.BytesIO()
+
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for file_path in wiki_path.rglob("*"):
+            if file_path.is_file():
+                arcname = file_path.relative_to(wiki_path).as_posix()
+                zf.write(file_path, arcname)
+
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{wiki_id}.zip"'},
     )

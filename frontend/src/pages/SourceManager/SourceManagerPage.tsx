@@ -59,7 +59,7 @@ export default function SourceManagerPage() {
     setIsLoading(true);
     try {
       const res = await sourceApi.listSources(wikiId);
-      setSources(res.items);
+      setSources(res);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load sources');
     } finally {

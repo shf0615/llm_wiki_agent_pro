@@ -77,16 +77,28 @@ class PageService:
         except WikiNotFoundError:
             raise PageNotFoundError(f"Wiki not found: {wiki_id}")
 
+    def _get_wiki_slug(self, wiki_id: str) -> str:
+        """获取 wiki 的 slug（用于索引过滤）."""
+        try:
+            paths = self.wiki_fs.get_wiki(wiki_id)
+            return paths.slug
+        except WikiNotFoundError:
+            raise PageNotFoundError(f"Wiki not found: {wiki_id}")
+
     def _page_file_path(self, wiki_path: Path, page_path: str) -> Path:
         """将 API page_path 转换为文件系统绝对路径.
 
         page_path 为相对 pages/ 的路径，如 "entities/Transformer.md".
+        特殊文件（schema.md, index.md, log.md）直接映射到 wiki 根目录.
         """
         # 规范化路径分隔符
         page_path = page_path.replace("\\", "/")
         # 防御路径遍历
         if ".." in page_path.split("/"):
             raise PageServiceError(f"Invalid page path: {page_path}")
+        # 特殊文件直接映射到 wiki 根目录
+        if page_path in ("schema.md", "index.md", "log.md"):
+            return wiki_path / page_path
         return wiki_path / "pages" / page_path
 
     @staticmethod
@@ -269,11 +281,12 @@ class PageService:
             { total, page, page_size, items: [PageInfo...] }
         """
         wiki_path = self._get_wiki_paths(wiki_id)
+        wiki_slug = self._get_wiki_slug(wiki_id)
         page_size = min(max(page_size, 1), 200)
         page = max(page, 1)
 
-        # 从内存索引获取该 wiki 的所有页面
-        all_pages = self.index.get_pages_by_wiki(wiki_id)
+        # 从内存索引获取该 wiki 的所有页面（使用 slug 过滤，因为索引中存储的是 slug）
+        all_pages = self.index.get_pages_by_wiki(wiki_slug)
 
         # 类型过滤
         if page_type and page_type != "all":
@@ -289,8 +302,15 @@ class PageService:
             score_map = {r.page_path: r.score for r in search_results}
             all_pages.sort(key=lambda p: score_map.get(p.relative_path, 0), reverse=True)
         else:
-            # 默认按 updated_at 倒序
-            all_pages.sort(key=lambda p: p.updated_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+            # 默认按 updated_at 倒序（统一处理 naive/aware datetime）
+            def _dt_key(p: PageInfo) -> float:
+                dt = p.updated_at
+                if dt is None:
+                    return 0.0
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.timestamp()
+            all_pages.sort(key=_dt_key, reverse=True)
 
         total = len(all_pages)
         start = (page - 1) * page_size
@@ -480,6 +500,7 @@ class PageService:
         """
         # 先确保 wiki 存在
         self._get_wiki_paths(wiki_id)
+        wiki_slug = self._get_wiki_slug(wiki_id)
 
         results = self.index.search(query, top_k=top_k)
 
@@ -487,7 +508,7 @@ class PageService:
         output: list[dict] = []
         for r in results:
             info = self.index.get_page_info(r.page_path)
-            if info and info.wiki_id == wiki_id:
+            if info and info.wiki_id == wiki_slug:
                 output.append({
                     "page_path": r.page_path,
                     "title": r.title,

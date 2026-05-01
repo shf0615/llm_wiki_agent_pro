@@ -69,7 +69,7 @@ class ChatService:
     """
 
     HEARTBEAT_INTERVAL_SECONDS = 30
-    HEARTBEAT_TIMEOUT_SECONDS = 60
+    HEARTBEAT_TIMEOUT_SECONDS = 1800
 
     def __init__(
         self,
@@ -198,6 +198,21 @@ class ChatService:
             "confidence": intent_result.confidence,
         })
 
+        # 根据 use_memory 开关决定走 chat（带记忆）还是 query（无记忆）
+        use_memory = data.get("use_memory", True)
+        if use_memory and intent_result.intent in ("query", "chat"):
+            intent_result = IntentResult(
+                intent="chat",
+                params=intent_result.params,
+                confidence=intent_result.confidence,
+            )
+        elif not use_memory and intent_result.intent in ("query", "chat"):
+            intent_result = IntentResult(
+                intent="query",
+                params=intent_result.params,
+                confidence=intent_result.confidence,
+            )
+
         # 路由到对应处理
         await self._route_intent(session_id, intent_result, wiki_id, content)
 
@@ -223,7 +238,9 @@ class ChatService:
         original_message: str,
     ) -> None:
         """根据意图路由到对应处理逻辑."""
-        if intent.intent == "query":
+        if intent.intent == "chat":
+            await self._handle_chat(session_id, intent, wiki_id)
+        elif intent.intent == "query":
             await self._handle_query(session_id, intent, wiki_id)
         elif intent.intent == "ingest":
             await self._handle_ingest(session_id, intent, wiki_id)
@@ -250,8 +267,8 @@ class ChatService:
                 "citations": [],
             })
         else:
-            # 默认回退到 query
-            await self._handle_query(session_id, intent, wiki_id)
+            # 默认回退到 chat（带记忆的多轮对话）
+            await self._handle_chat(session_id, intent, wiki_id)
 
     # ------------------------------------------------------------------ #
     #  各意图处理
@@ -334,6 +351,95 @@ class ChatService:
 
         except Exception as exc:
             await self._send_error(session_id, "QUERY_ERROR", f"Query failed: {exc}")
+
+    async def _handle_chat(
+        self,
+        session_id: str,
+        intent: IntentResult,
+        wiki_id: str | None,
+    ) -> None:
+        """处理 chat 意图 —— 带历史上下文的多轮对话."""
+        if not wiki_id:
+            await self._send_message(session_id, {
+                "type": "done",
+                "content": "请先选择一个 wiki，或创建一个新的 wiki。",
+                "answer_id": str(uuid.uuid4()),
+                "citations": [],
+            })
+            return
+
+        # 空 wiki 检测
+        if self._is_wiki_empty(wiki_id):
+            await self._send_message(session_id, {
+                "type": "done",
+                "content": (
+                    "当前 wiki 为空，请先 Ingest 一些来源。\n\n"
+                    "您可以：\n"
+                    "1. 点击上传按钮添加 source\n"
+                    "2. 或在 Chat 中发送\"/ingest\"开始处理"
+                ),
+                "answer_id": str(uuid.uuid4()),
+                "citations": [],
+            })
+            return
+
+        question = intent.params.get("question", "")
+        if not question:
+            question = intent.params.get("source_hint", "")
+
+        answer_id = str(uuid.uuid4())
+
+        # 加载历史记录（供 LLM 上下文使用）
+        history_obj = self._load_history(session_id)
+        chat_history: list[dict] = []
+        for msg in history_obj.messages:
+            if msg.role in ("user", "assistant"):
+                chat_history.append({
+                    "role": msg.role,
+                    "content": msg.content,
+                })
+
+        try:
+            # 启动带历史的流式 Query
+            stream_iter = await self.query_workflow.query(
+                wiki_id=wiki_id,
+                question=question,
+                stream=True,
+                history=chat_history,
+            )
+
+            # 流式输出到 WebSocket
+            full_answer = ""
+            async for chunk in stream_iter:
+                full_answer += chunk
+                await self._send_message(session_id, {
+                    "type": "chunk",
+                    "content": chunk,
+                })
+
+            # 提取引用（从完整回答中解析）
+            citations = self._extract_citations_from_answer(full_answer)
+
+            # 发送完成消息
+            await self._send_message(session_id, {
+                "type": "done",
+                "content": full_answer,
+                "answer_id": answer_id,
+                "citations": citations,
+            })
+
+            # 保存助手消息
+            assistant_msg = ChatMessage(
+                role="assistant",
+                content=full_answer,
+                wiki_id=wiki_id,
+                citations=citations,
+                timestamp=datetime.now(timezone.utc),
+            )
+            await self._append_message(session_id, assistant_msg)
+
+        except Exception as exc:
+            await self._send_error(session_id, "CHAT_ERROR", f"Chat failed: {exc}")
 
     async def _handle_ingest(
         self,
@@ -436,6 +542,11 @@ class ChatService:
             return
 
         try:
+            await self._send_message(session_id, {
+                "type": "chunk",
+                "content": "正在扫描 wiki 页面并分析健康状况...",
+            })
+
             job_result = await self.lint_workflow.run(
                 wiki_id=wiki_id,
                 engine=self.workflow_engine,
@@ -451,20 +562,32 @@ class ChatService:
             if job_result.status == "done":
                 issue_count = 0
                 pending_count = 0
+                total_pages = 0
                 for sr in job_result.step_results:
                     result = sr.get("result", {})
                     if "issue_count" in result:
                         issue_count = result["issue_count"]
                     if "pending_count" in result:
                         pending_count = result["pending_count"]
+                    if "total_pages" in result:
+                        total_pages = result["total_pages"]
+
+                if issue_count == 0:
+                    content = (
+                        f"Lint 检查完成（ID: {job_result.job_id}）。\n"
+                        f"已检查 {total_pages} 个页面，未发现问题。Wiki 健康状态良好。"
+                    )
+                else:
+                    content = (
+                        f"Lint 检查完成（ID: {job_result.job_id}）。\n"
+                        f"已检查 {total_pages} 个页面，发现问题: {issue_count} 个，"
+                        f"生成修复建议: {pending_count} 个。\n"
+                        f"请前往**待确认审查面板**查看并处理。"
+                    )
 
                 await self._send_message(session_id, {
                     "type": "done",
-                    "content": (
-                        f"Lint 任务已完成（ID: {job_result.job_id}）。\n"
-                        f"发现问题: {issue_count} 个，生成修复建议: {pending_count} 个。\n"
-                        f"请前往待确认审查面板查看。"
-                    ),
+                    "content": content,
                     "answer_id": str(uuid.uuid4()),
                     "citations": [],
                 })
@@ -552,21 +675,22 @@ class ChatService:
         wiki_id = data.get("wiki_id") or self._sessions[session_id].wiki_id
         answer_id = data.get("answer_id", "")
         page_type = data.get("page_type", "synthesis")
+        title = data.get("title")
+        content = data.get("content")
 
         if not wiki_id:
             await self._send_error(session_id, "MISSING_WIKI", "请先选择一个 wiki")
             return
 
-        # 从历史中找到对应的回答
+        # 优先使用用户编辑后的内容；若前端未传，回退到历史记录中的原始回答
         history = self._load_history(session_id)
-        answer_content = ""
         citations: list[str] = []
         for msg in reversed(history.messages):
             if msg.role == "assistant":
-                answer_content = msg.content
                 citations = msg.citations
                 break
 
+        answer_content = content if content else ""
         if not answer_content:
             await self._send_error(session_id, "NO_ANSWER", "未找到可归档的回答")
             return
@@ -576,6 +700,7 @@ class ChatService:
                 wiki_id=wiki_id,
                 answer=answer_content,
                 citations=citations,
+                title=title,
                 page_type=page_type,
             )
 

@@ -19,8 +19,8 @@ export interface SourceImpactReport {
 }
 
 export const sourceApi = {
-  listSources(wikiId: string): Promise<{ items: SourceInfo[] }> {
-    return apiClient.get<{ items: SourceInfo[] }>(`/wikis/${wikiId}/sources`);
+  listSources(wikiId: string): Promise<SourceInfo[]> {
+    return apiClient.get<SourceInfo[]>(`/wikis/${wikiId}/sources`);
   },
 
   uploadSource(wikiId: string, file: File): Promise<SourceUploadResponse> {

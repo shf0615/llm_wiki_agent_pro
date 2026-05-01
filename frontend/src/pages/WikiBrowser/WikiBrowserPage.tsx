@@ -28,27 +28,35 @@ export default function WikiBrowserPage() {
     }
   }, [wikiId, currentWiki, wikis, setCurrentWiki]);
 
-  // Fetch pages
+  // Fetch pages（始终获取全部，前端过滤；避免 sidebar group key 与 backend type 不匹配）
   const fetchPages = useCallback(async () => {
     if (!wikiId) return;
     setIsLoading(true);
     try {
-      const typeParam = selectedType === 'all' ? undefined : selectedType;
-      const res = await pageApi.listPages(wikiId, {
-        type: typeParam as PageInfo['page_type'] | 'all',
-        page_size: 200,
-      });
+      const res = await pageApi.listPages(wikiId, { page_size: 200 });
       setPages(res.items);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load pages');
     } finally {
       setIsLoading(false);
     }
-  }, [wikiId, selectedType]);
+  }, [wikiId]);
 
   useEffect(() => {
     fetchPages();
   }, [fetchPages]);
+
+  // Map backend page_type (singular) to frontend group key (plural)
+  const getGroupKey = (pageType: string): string => {
+    switch (pageType) {
+      case 'entity': return 'entities';
+      case 'concept': return 'concepts';
+      case 'synthesis': return 'syntheses';
+      case 'index': return 'index';
+      case 'log': return 'log';
+      default: return 'other';
+    }
+  };
 
   // Group pages by type
   const groupedPages = useMemo(() => {
@@ -61,12 +69,8 @@ export default function WikiBrowserPage() {
       other: [],
     };
     for (const page of pages) {
-      const type = page.page_type;
-      if (type in groups) {
-        groups[type].push(page);
-      } else {
-        groups.other.push(page);
-      }
+      const key = getGroupKey(page.page_type);
+      groups[key].push(page);
     }
     // Sort within each group by title
     for (const key of Object.keys(groups)) {
@@ -78,7 +82,18 @@ export default function WikiBrowserPage() {
   // Filter pages for list view
   const filteredPages = useMemo(() => {
     if (selectedType === 'all') return pages;
-    return pages.filter((p) => p.page_type === selectedType);
+    if (selectedType === 'other') {
+      return pages.filter((p) => {
+        const t = p.page_type;
+        return t !== 'entity' && t !== 'concept' && t !== 'synthesis' && t !== 'index' && t !== 'log';
+      });
+    }
+    // Map group key back to backend type for filtering
+    const backendType = selectedType === 'entities' ? 'entity'
+      : selectedType === 'concepts' ? 'concept'
+      : selectedType === 'syntheses' ? 'synthesis'
+      : selectedType;
+    return pages.filter((p) => p.page_type === backendType);
   }, [pages, selectedType]);
 
   if (isLoading) {

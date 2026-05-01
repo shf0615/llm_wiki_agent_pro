@@ -826,9 +826,14 @@ POST /api/wikis
 GET /api/wikis
   输出：
     - [{ id, name, slug, page_count, source_count, last_activity, created_at }]
-    
+
     实现说明：page_count 和 source_count 从内存索引实时统计，
     last_activity 从 log.md 最后一条记录获取
+
+GET /api/wikis/{wiki_id}
+  输出：
+    - { id, name, slug, base_path, page_count, source_count, last_activity, created_at }
+  异常：WikiNotFound（HTTP 404）
 
 DELETE /api/wikis/{wiki_id}
   行为：移入 {data-dir}/trash/{wiki-slug}-{timestamp}/，保留 30 天
@@ -837,10 +842,14 @@ DELETE /api/wikis/{wiki_id}
 POST /api/wikis/{wiki_id}/recover
   行为：从 trash/ 恢复 wiki 到 wikis/
 
-GET /health
+GET /api/wikis/health
   输出：
-    - { status: 'ok', wiki_count: number, index_ready: boolean, version: string }
+    - { status: 'ok', wiki_count: number, index_ready: boolean, version: string, disk_free_gb: number }
   说明：用于进程健康检查和启动就绪探测
+
+GET /api/wikis/{wiki_id}/export
+  输出：ZIP 文件流（Content-Type: application/zip）
+  说明：将整个 wiki 目录打包导出，文件名 {wiki_id}.zip
 ```
 
 #### 10.1.2 Source 管理
@@ -862,13 +871,22 @@ GET /api/wikis/{wiki_id}/sources
     实现说明：从 `.wiki-meta/source-registry.yaml` 读取，
     该文件在 source 上传时自动维护
 
+GET /api/wikis/{wiki_id}/sources/{source_id}/impact
+  行为：预检删除影响，分析 source_refs 关联的页面
+  输出：
+    - { source_id, pages_to_delete: string[], pages_to_update: string[],
+        orphaned_pages: string[], total_affected: number }
+  说明：前端应先展示影响报告，用户确认后再调用 DELETE
+
 DELETE /api/wikis/{wiki_id}/sources/{source_id}
+  查询参数：
+    - confirm: boolean — 确认执行删除（默认 false）
   行为：
-    1. 分析 source_refs 关联的页面（扫描所有 pages/*.md 的 frontmatter）
-    2. 生成影响报告（哪些页面将删除/保留/需修订）
-    3. 用户确认后级联执行
-  输出（预检）：
-    - { impact_report: { pages_to_delete: string[], pages_to_update: string[], orphaned_pages: string[] } }
+    1. 删除 sources/ 中的文件
+    2. 删除 .wiki-meta/extracted/ 中的提取文本缓存
+    3. 从 source-registry.yaml 中移除记录
+  输出：
+    - { status: 'deleted', source_id, filename }
 ```
 
 #### 10.1.3 Ingest 工作流
@@ -883,7 +901,7 @@ POST /api/wikis/{wiki_id}/ingest
     - SourceNotFound（HTTP 404）
     - AlreadyIngesting: 该 wiki 有正在进行的 Ingest（HTTP 409）
 
-GET /api/wikis/{wiki_id}/jobs/{job_id}
+GET /api/wikis/{wiki_id}/ingest/jobs/{job_id}
   输出：
     - { job_id, status: 'planning' | 'drafting' | 'pending_review' | 'committing' | 'done' | 'failed',
         progress: { current: number, total: number },
@@ -945,9 +963,15 @@ POST /api/wikis/{wiki_id}/pending/{pending_id}/edit
     - { id, status: 'committed', applied_at }
 ```
 
-#### 10.1.5 Chat（WebSocket）
+#### 10.1.5 Chat（WebSocket + REST）
 
 ```
+GET /api/wikis/{wiki_id}/chat/history
+  输出：
+    - [{ role: 'user' | 'assistant', content: string, wiki_id: string,
+         citations: string[], timestamp: string }]
+  说明：扫描 chat-history/*.yaml，返回 current_wiki_id 匹配的消息列表
+
 WebSocket /ws/chat?session_id={session_id}
 
 客户端消息格式：
@@ -979,6 +1003,16 @@ GET /api/wikis/{wiki_id}/pages
     
     实现说明：从内存索引的 page_info 字典直接返回，O(1) 查询。
     total 为内存索引中该 wiki 的总页面数。
+
+GET /api/wikis/{wiki_id}/pages/search
+  查询参数：
+    - q: string — 搜索关键词（必填）
+    - top_k?: number — 返回结果数（默认 10，最大 100）
+  输出：
+    - [{ page_path, title, score, highlights: string[] }]
+
+    实现说明：基于内存倒排索引的 TF-IDF 搜索，返回按相关性排序的结果。
+    score 为 TF-IDF 得分，highlights 为匹配片段高亮。
 
 GET /api/wikis/{wiki_id}/pages/{page_path}
   输出：

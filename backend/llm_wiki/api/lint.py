@@ -20,7 +20,26 @@ from llm_wiki.schema_loader import SchemaLoader
 from llm_wiki.workflow.engine import WorkflowEngine
 from llm_wiki.workflow.lint import LintWorkflow
 
-router = APIRouter(prefix="/wikis", tags=["lint"])
+router = APIRouter(prefix="/api/wikis", tags=["lint"])
+
+# ---------------------------------------------------------------------------
+# Shared service injection (set by main.py at startup)
+# ---------------------------------------------------------------------------
+
+_shared_index_service: IndexService | None = None
+_shared_wiki_fs: WikiFS | None = None
+
+
+def set_index_service(index_service: IndexService) -> None:
+    """Inject shared IndexService instance."""
+    global _shared_index_service
+    _shared_index_service = index_service
+
+
+def set_wiki_fs(wiki_fs: WikiFS) -> None:
+    """Inject shared WikiFS instance."""
+    global _shared_wiki_fs
+    _shared_wiki_fs = wiki_fs
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +88,8 @@ def _get_data_dir() -> str:
 
 
 def _get_wiki_fs() -> WikiFS:
+    if _shared_wiki_fs is not None:
+        return _shared_wiki_fs
     return WikiFS(_get_data_dir())
 
 
@@ -77,7 +98,8 @@ def _get_engine() -> WorkflowEngine:
 
 
 def _get_memory_index() -> IndexService:
-    # 生产环境应使用共享的单例实例
+    if _shared_index_service is not None:
+        return _shared_index_service
     return IndexService()
 
 
@@ -93,11 +115,20 @@ def _get_pending_service() -> PendingService:
 
 def _get_llm_gateway() -> LLMGateway:
     from llm_wiki.config import ConfigManager
-    config = ConfigManager(Path(_get_data_dir())).load()
+    from llm_wiki.cost_service import CostRecord, CostService
+
+    data_dir = Path(_get_data_dir())
+    config = ConfigManager(data_dir).load()
+    cost_service = CostService(data_dir)
+
+    async def _cost_callback(record: CostRecord) -> None:
+        await cost_service.record_cost(record)
+
     return LLMGateway(
         api_key=config.anthropic_api_key or "",
         default_model=config.anthropic_default_model,
         base_url=config.anthropic_base_url,
+        cost_callback=_cost_callback,
     )
 
 
@@ -170,8 +201,8 @@ async def start_lint(wiki_id: str) -> StartLintResponse:
     )
 
 
-@router.get("/{wiki_id}/jobs/{job_id}", response_model=JobStatusResponse)
-async def get_job_status(wiki_id: str, job_id: str) -> JobStatusResponse:
+@router.get("/{wiki_id}/lint/jobs/{job_id}", response_model=JobStatusResponse)
+async def get_lint_job_status(wiki_id: str, job_id: str) -> JobStatusResponse:
     """查询 Lint 任务状态.
 
     复用工作流引擎的 job checkpoint 查询能力。

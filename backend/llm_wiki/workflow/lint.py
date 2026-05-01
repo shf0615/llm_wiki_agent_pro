@@ -597,12 +597,14 @@ class LintWorkflow:
         Returns:
             JobResult
         """
-        wiki_path = engine.data_dir / "wikis" / wiki_id
+        wiki_paths = self.wiki_fs.get_wiki(wiki_id)
+        wiki_path = wiki_paths.base_path
+        wiki_slug = wiki_paths.slug
         steps = self.get_steps()
 
         return await engine.run_workflow(
             workflow_type="lint",
-            wiki_id=wiki_id,
+            wiki_id=wiki_slug,
             steps=steps,
             initial_data={},
             wiki_path=wiki_path,

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -122,6 +123,7 @@ class WorkflowEngine:
         steps: list[WorkflowStep],
         initial_data: dict,
         wiki_path: Path | None = None,
+        background: bool = False,
     ) -> JobResult:
         """运行工作流，支持中断恢复.
 
@@ -131,6 +133,7 @@ class WorkflowEngine:
             steps: 工作流步骤列表
             initial_data: 初始上下文数据
             wiki_path: wiki 根目录路径（可选，默认从 wikis/{wiki_id} 推断）
+            background: 为 True 时在后台异步执行，立即返回 planning 状态的 JobResult
 
         Returns:
             JobResult
@@ -163,6 +166,19 @@ class WorkflowEngine:
 
         # 保存初始 checkpoint
         self._save_checkpoint(checkpoint)
+
+        if background:
+            asyncio.create_task(
+                self._execute_steps_bg(checkpoint, steps, context),
+            )
+            return JobResult(
+                job_id=job_id,
+                status="planning",
+                wiki_id=wiki_id,
+                workflow_type=workflow_type,
+                step_results=[],
+                error=None,
+            )
 
         return await self._execute_steps(checkpoint, steps, context)
 
@@ -301,6 +317,25 @@ class WorkflowEngine:
             step_results=checkpoint.step_results,
             error=None,
         )
+
+    async def _execute_steps_bg(
+        self,
+        checkpoint: JobCheckpoint,
+        steps: list[WorkflowStep],
+        context: WorkflowContext,
+    ) -> None:
+        """后台执行步骤，捕获并记录异常."""
+        logger = logging.getLogger("llm_wiki.workflow")
+        try:
+            await self._execute_steps(checkpoint, steps, context)
+        except asyncio.CancelledError:
+            logger.warning("Job %s cancelled", checkpoint.id)
+            raise
+        except Exception as exc:
+            logger.exception("Job %s failed with unhandled exception: %s", checkpoint.id, exc)
+            checkpoint.status = "failed"
+            checkpoint.updated_at = datetime.now(timezone.utc)
+            self._save_checkpoint(checkpoint)
 
     async def _run_step_with_retry(
         self,

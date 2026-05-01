@@ -7,7 +7,7 @@ const WikiListPage = lazy(() => import('@/pages/WikiListPage'));
 const WikiBrowserPage = lazy(() => import('@/pages/WikiBrowser/WikiBrowserPage'));
 const PageDetailPage = lazy(() => import('@/pages/WikiBrowser/PageDetailPage'));
 const SearchResultsPage = lazy(() => import('@/pages/SearchResults/SearchResultsPage'));
-const PendingReviewPage = lazy(() => import('@/pages/PendingReviewPage'));
+const PendingReviewPage = lazy(() => import('@/pages/PendingReview'));
 const CostDashboardPage = lazy(() => import('@/pages/CostDashboardPage'));
 const ChatPanelPage = lazy(() => import('@/pages/ChatPanel/ChatPanelPage'));
 const GraphViewPage = lazy(() => import('@/pages/GraphView/GraphViewPage'));

@@ -63,6 +63,7 @@ class SourceRecord:
     extracted_text_path: Optional[str]
     page_count: Optional[int]
     created_at: str
+    ingest_status: str = "pending"
 
 
 @dataclass
@@ -200,6 +201,7 @@ class SourceService:
             file_size=file_size,
             content_type=content_type,
             extract_status="pending",
+            ingest_status="pending",
             extracted_text_path=None,
             page_count=None,
             created_at=now,
@@ -492,6 +494,7 @@ class SourceService:
             "file_size": record.file_size,
             "content_type": record.content_type,
             "extract_status": record.extract_status,
+            "ingest_status": record.ingest_status,
             "extracted_text_path": record.extracted_text_path,
             "page_count": record.page_count,
             "created_at": record.created_at,
@@ -507,6 +510,7 @@ class SourceService:
             file_size=data["file_size"],
             content_type=data.get("content_type", "application/octet-stream"),
             extract_status=data.get("extract_status", "pending"),
+            ingest_status=data.get("ingest_status", "pending"),
             extracted_text_path=data.get("extracted_text_path"),
             page_count=data.get("page_count"),
             created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),

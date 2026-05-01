@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 import git
+import yaml
 
 
 @dataclass
@@ -256,9 +257,9 @@ status: normal | protected | locked
 
         返回 trash 中的路径.
         """
-        wiki_path = self.wikis_dir / slug
-        if not wiki_path.exists():
-            raise WikiNotFoundError(f"Wiki not found: {slug}")
+        paths = self.get_wiki(slug)
+        wiki_path = paths.base_path
+        slug = paths.slug
 
         # 验证路径在 wikis_dir 内
         self.validate_path(wiki_path, self.wikis_dir)
@@ -335,21 +336,50 @@ status: normal | protected | locked
         return results
 
     def get_wiki(self, slug: str) -> WikiPaths:
-        """获取指定 wiki 的路径信息."""
+        """获取指定 wiki 的路径信息.
+
+        支持 slug 或 UUID 查找。先按 slug 匹配目录名，
+        失败则扫描所有 wiki 的 wiki-info.yaml 匹配 id。
+        """
         wiki_path = self.wikis_dir / slug
-        if not wiki_path.exists():
-            raise WikiNotFoundError(f"Wiki not found: {slug}")
-        return WikiPaths(
-            slug=slug,
-            base_path=wiki_path,
-            schema_path=wiki_path / "schema.md",
-            index_path=wiki_path / "index.md",
-            log_path=wiki_path / "log.md",
-            pages_dir=wiki_path / "pages",
-            sources_dir=wiki_path / "sources",
-            attachments_dir=wiki_path / "attachments",
-            meta_dir=wiki_path / ".wiki-meta",
-        )
+        if wiki_path.exists():
+            return WikiPaths(
+                slug=slug,
+                base_path=wiki_path,
+                schema_path=wiki_path / "schema.md",
+                index_path=wiki_path / "index.md",
+                log_path=wiki_path / "log.md",
+                pages_dir=wiki_path / "pages",
+                sources_dir=wiki_path / "sources",
+                attachments_dir=wiki_path / "attachments",
+                meta_dir=wiki_path / ".wiki-meta",
+            )
+
+        # 按 UUID 查找
+        for candidate in self.wikis_dir.iterdir():
+            if not candidate.is_dir():
+                continue
+            info_file = candidate / ".wiki-meta" / "wiki-info.yaml"
+            if info_file.exists():
+                try:
+                    data = yaml.safe_load(info_file.read_text(encoding="utf-8")) or {}
+                    if data.get("id") == slug:
+                        found_slug = data.get("slug", candidate.name)
+                        return WikiPaths(
+                            slug=found_slug,
+                            base_path=candidate,
+                            schema_path=candidate / "schema.md",
+                            index_path=candidate / "index.md",
+                            log_path=candidate / "log.md",
+                            pages_dir=candidate / "pages",
+                            sources_dir=candidate / "sources",
+                            attachments_dir=candidate / "attachments",
+                            meta_dir=candidate / ".wiki-meta",
+                        )
+                except Exception:
+                    continue
+
+        raise WikiNotFoundError(f"Wiki not found: {slug}")
 
     # ------------------------------------------------------------------ #
     #  文件原子写入 / 安全读取

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from llm_wiki.cost_service import BudgetConfig, CostService
 
-router = APIRouter(prefix="/costs", tags=["costs"])
+router = APIRouter(prefix="/api/costs", tags=["costs"])
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +99,7 @@ async def get_budget() -> BudgetResponse:
     return BudgetResponse(
         limit=status.monthly_limit_usd,
         alert_threshold=service._load_budget_config().alert_threshold_percent,
-        current_usage=status.current_usage_usd,
+        current_usage=status.usage_percent,
         status=status.status,
         allowed_operations=status.allowed_operations,
         blocked_operations=status.blocked_operations,
@@ -130,7 +130,7 @@ async def update_budget(request: BudgetUpdateRequest) -> BudgetResponse:
     return BudgetResponse(
         limit=status.monthly_limit_usd,
         alert_threshold=config.alert_threshold_percent,
-        current_usage=status.current_usage_usd,
+        current_usage=status.usage_percent,
         status=status.status,
         allowed_operations=status.allowed_operations,
         blocked_operations=status.blocked_operations,
